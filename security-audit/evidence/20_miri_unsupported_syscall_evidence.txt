@@ -1,0 +1,37 @@
+   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.07s
+     Running tests/guard_pages_mprotect.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/memory_guard/bee228ebe9073e85/out/guard_pages_mprotect-bee228ebe9073e85)
+
+running 4 tests
+test test_platform_memory_primitives_strict_boundary_validation ... error: unsupported operation: Miri does not support calls to mmap/mprotect with protections other than PROT_READ|PROT_WRITE
+  --> src/platform.rs:61:17
+   |
+61 |           let p = libc::mmap(
+   |  _________________^
+62 | |             std::ptr::null_mut(),
+63 | |             total_len,
+64 | |             libc::PROT_NONE,
+...  |
+67 | |             0,
+68 | |         );
+   | |_________^ unsupported operation occurred here
+   |
+   = help: this is likely not a bug in the program; it indicates that the program performed an operation that Miri does not support
+   = note: this is on thread `test_platform_m`
+   = note: stack backtrace:
+           0: memory_guard::platform::allocate_guarded_pages
+               at src/platform.rs:61:17: 68:10
+           1: test_platform_memory_primitives_strict_boundary_validation
+               at tests/guard_pages_mprotect.rs:115:21: 115:58
+           2: test_platform_memory_primitives_strict_boundary_validation::{closure#0}
+               at tests/guard_pages_mprotect.rs:106:64: 106:64
+
+note: some details are omitted, run with `MIRIFLAGS=-Zmiri-backtrace=full` for a verbose backtrace
+
+error: aborting due to 1 previous error
+
+error: test failed, to rerun pass `--test guard_pages_mprotect`
+
+Caused by:
+  process didn't exit successfully: `/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/cargo-miri runner '/home/adel/Desktop/Alpha secure/target/miri/x86_64-unknown-linux-gnu/debug/build/memory_guard/bee228ebe9073e85/out/guard_pages_mprotect-bee228ebe9073e85'` (exit status: 1)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.

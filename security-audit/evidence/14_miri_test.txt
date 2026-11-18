@@ -1,0 +1,18 @@
+   Compiling memory_guard_macros v0.1.0 (/home/adel/Desktop/Alpha secure/memory_guard_macros)
+   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.84s
+     Running tests/protected_value_soundness.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/memory_guard/e7071455c9d374b3/out/protected_value_soundness-e7071455c9d374b3)
+
+running 8 tests
+test test_bool_soundness_valid_and_invalid_bit_patterns ... ok
+test test_char_soundness_valid_and_invalid_scalar_values ... ok
+test test_guard_destruction_and_zeroization_with_nonzero_miri ... ok
+test test_nested_struct_and_array_with_nonzero_miri ... ok
+test test_nonzero_soundness_valid_and_zero_values ... ok
+test test_plaintext_error_path_cleanup_zeroizing ... ok
+test test_sound_struct_with_bool_and_nested_validation ... ok
+test test_sound_struct_without_padding_succeeds ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+
+EXIT_CODE: 0

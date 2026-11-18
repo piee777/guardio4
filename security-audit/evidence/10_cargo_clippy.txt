@@ -1,0 +1,3 @@
+    Checking memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.71s
+EXIT_CODE: 0

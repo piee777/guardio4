@@ -1,0 +1,16 @@
+   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 49.59s
+     Running tests/concurrency_audit_pocs.rs (target/x86_64-unknown-linux-gnu/debug/build/memory_guard/b53339e81481858d/out/concurrency_audit_pocs-b53339e81481858d)
+
+running 7 tests
+test test_associated_data_container_binding ... ok
+test test_concurrent_purge_reader_race ... ok
+test test_concurrent_purge_writer_race_anti_resurrection ... ok
+test test_linearizability_read_reconstructed_key_purge_interleaving ... ok
+test test_multi_reader_writer_purge_stress ... ok
+test test_toctou_post_barrier_handoff_window ... ok
+test test_write_resurrection_after_emergency_purge ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+EXIT_CODE: 0

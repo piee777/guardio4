@@ -1,0 +1,19 @@
+[package]
+name = "memory_guard"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chacha20poly1305 = "0.11.0"
+getrandom = "0.4.3"
+libc = "0.2"
+memory_guard_macros = { path = "memory_guard_macros" }
+subtle = "2.6.1"
+zeroize = { version = "1.9.1", features = ["derive"] }
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "memory_guard_benchmarks"
+harness = false

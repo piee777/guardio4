@@ -1,0 +1,14 @@
+   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.30s
+     Running tests/panic_resilience.rs (target/x86_64-unknown-linux-gnu/debug/build/memory_guard/4439cc123206fe90/out/panic_resilience-4439cc123206fe90)
+
+running 5 tests
+test test_container_creation_refused_when_debugger_attached ... ok
+test test_keystore_guard_restores_prot_none_on_panic ... ok
+test test_panic_in_protected_memory_write_poisons_container_and_refuses_access ... ok
+test test_panic_in_write_closure_poisons_lock_and_refuses_access ... ok
+test test_panic_in_read_closure_does_not_poison_and_cleans_up ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+EXIT_CODE: 0

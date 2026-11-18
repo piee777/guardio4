@@ -1,0 +1,158 @@
+   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 42.16s
+     Running unittests src/lib.rs (target/debug/deps/memory_guard-e57a069659982958)
+
+running 7 tests
+test tests::test_aead_authentication_failure_on_associated_data_mismatch ... ok
+test tests::test_aead_authentication_failure_on_ciphertext_tampering ... ok
+test tests::test_aead_authentication_failure_on_tag_tampering ... ok
+test tests::test_chacha20_poly1305_round_trip ... ok
+test tests::test_secure_var_macro ... ok
+test tests::test_secure_zero_wipes_all_bytes ... ok
+test tests::test_protected_memory_lifecycle ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/deps/memory_guard-fd30331521c1b8c8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ciphertext_entropy.rs (target/debug/deps/ciphertext_entropy-49937105a36273ae)
+
+running 3 tests
+test test_ciphertext_changes_on_every_write_transaction ... ok
+test test_concurrent_protected_ciphertext_rotation ... ok
+test test_ciphertext_changes_on_every_rotation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/concurrency_audit_pocs.rs (target/debug/deps/concurrency_audit_pocs-7e0f2ea4cfee2238)
+
+running 7 tests
+test test_associated_data_container_binding ... ok
+test test_concurrent_purge_reader_race ... ok
+test test_concurrent_purge_writer_race_anti_resurrection ... ok
+test test_linearizability_read_reconstructed_key_purge_interleaving ... ok
+test test_multi_reader_writer_purge_stress ... ok
+test test_toctou_post_barrier_handoff_window ... ok
+test test_write_resurrection_after_emergency_purge ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/concurrency_stress.rs (target/debug/deps/concurrency_stress-23fd6c827b7c1632)
+
+running 6 tests
+test test_concurrency_1_thread ... ok
+test test_concurrency_16_threads_hammer ... ok
+test test_concurrency_2_threads ... ok
+test test_concurrency_32_threads_burst ... ok
+test test_concurrency_64_threads_extreme ... ok
+test test_concurrency_8_threads ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running tests/container_registry.rs (target/debug/deps/container_registry-6ad871424f93dd75)
+
+running 2 tests
+test test_emergency_purge_all_active_containers ... ok
+test test_active_container_registration_and_unregistration_lifecycle ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/cryptographic_security.rs (target/debug/deps/cryptographic_security-cbef790932ae3c37)
+
+running 5 tests
+test test_aead_rejection_on_truncated_ciphertext ... ok
+test test_aead_round_trip_diverse_data_types ... ok
+test test_lock_policy_best_effort_fallback ... ok
+test test_aead_rejection_on_every_bit_tampering ... ok
+test test_nonce_uniqueness_guarantee ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/fuzz_and_invariants.rs (target/debug/deps/fuzz_and_invariants-90ecf704722fa332)
+
+running 4 tests
+test test_fuzz_arbitrary_ciphertext_bytes_never_panics ... ok
+test test_fuzz_protected_value_representation_invariants ... ok
+test test_xor_split_share_algebraic_invariants ... ok
+test test_fuzz_bit_flip_mutations_on_valid_ciphertext ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/guard_pages_mprotect.rs (target/debug/deps/guard_pages_mprotect-b13ac5a58e94a4d8)
+
+running 4 tests
+test test_platform_memory_primitives_strict_boundary_validation ... ok
+test test_shielded_key_store_emergency_zeroize ... ok
+test test_shielded_key_store_page_alignment_and_guard_bounds ... ok
+test test_split_key_xor_reconstruction ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/panic_resilience.rs (target/debug/deps/panic_resilience-adf5d18140226808)
+
+running 5 tests
+test test_keystore_guard_restores_prot_none_on_panic ... ok
+test test_container_creation_refused_when_debugger_attached ... ok
+test test_panic_in_protected_memory_write_poisons_container_and_refuses_access ... ok
+test test_panic_in_read_closure_does_not_poison_and_cleans_up ... ok
+test test_panic_in_write_closure_poisons_lock_and_refuses_access ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/protected_value_soundness.rs (target/debug/deps/protected_value_soundness-dc10ac2bb4ff7308)
+
+running 8 tests
+test test_bool_soundness_valid_and_invalid_bit_patterns ... ok
+test test_char_soundness_valid_and_invalid_scalar_values ... ok
+test test_guard_destruction_and_zeroization_with_nonzero_miri ... ok
+test test_nested_struct_and_array_with_nonzero_miri ... ok
+test test_nonzero_soundness_valid_and_zero_values ... ok
+test test_plaintext_error_path_cleanup_zeroizing ... ok
+test test_sound_struct_with_bool_and_nested_validation ... ok
+test test_sound_struct_without_padding_succeeds ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/registry_poisoning_poc.rs (target/debug/deps/registry_poisoning_poc-3ceed4f5b11bf63b)
+
+running 1 test
+test test_registry_mutex_poisoning_resilience ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/memory_guard_benchmarks.rs (target/debug/deps/memory_guard_benchmarks-a9a262e6b064dfa4)
+Gnuplot not found, using plotters backend
+Testing Storage_Paradigms/1_Normal_RAM_Read
+Success
+Testing Storage_Paradigms/2_Zeroize_RAM_Read
+Success
+Testing Storage_Paradigms/3_MemoryGuard_Scoped_Read
+Success
+Testing Storage_Paradigms/4_MemoryGuard_Create_Container
+Success
+Testing Storage_Paradigms/5_MemoryGuard_Scoped_Write
+Success
+Testing Storage_Paradigms/6_MemoryGuard_Rotate
+Success
+
+Testing Low_Level_Primitives/ChaCha20Poly1305_Encrypt_64B
+Success
+Testing Low_Level_Primitives/ChaCha20Poly1305_Decrypt_64B
+Success
+Testing Low_Level_Primitives/Hardware_mprotect_Lift_Reseal_Cycle
+Success
+
+Testing Concurrent_Scaling/Concurrent_Reads/1
+Success
+Testing Concurrent_Scaling/Concurrent_Reads/2
+Success
+Testing Concurrent_Scaling/Concurrent_Reads/4
+Success
+Testing Concurrent_Scaling/Concurrent_Reads/8
+Success
+
+EXIT_CODE: 0

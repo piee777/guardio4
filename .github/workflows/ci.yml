@@ -1,0 +1,61 @@
+name: MemoryGuard CI & Security Invariant Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  check-and-lint:
+    name: Compiler Check & Clippy Linter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Rustfmt Check
+        run: cargo fmt --check
+
+      - name: Cargo Check
+        run: cargo check --all-targets
+
+      - name: Clippy Linters (-D warnings)
+        run: cargo clippy --all-targets -- -D warnings
+
+  test-suite:
+    name: Comprehensive Security Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Integration & Unit Tests
+        run: cargo test --all-targets
+
+      - name: Run Compile-Fail Doc Tests
+        run: cargo test --doc
+
+  security-static-audit:
+    name: Static Invariant & Contract Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run Static Security Scanner
+        run: python3 .claude/skills/memory-security-auditor/scripts/audit_runner.py --path . --skip-cargo

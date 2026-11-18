@@ -1,0 +1,30 @@
+[package]
+name = "memory_guard-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+memory_guard = { path = ".." }
+
+[[bin]]
+name = "fuzz_aead_parse"
+path = "fuzz_targets/fuzz_aead_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_key_shares"
+path = "fuzz_targets/fuzz_key_shares.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_protected_value"
+path = "fuzz_targets/fuzz_protected_value.rs"
+test = false
+doc = false

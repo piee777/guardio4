@@ -1,0 +1,20 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.35s
+   Doc-tests memory_guard
+
+running 12 tests
+test src/lib.rs - (line 46) - compile fail ... ok
+test src/lib.rs - (line 56) - compile fail ... ok
+test src/lib.rs - (line 35) - compile fail ... ok
+test src/lib.rs - Protected (line 35) - compile fail ... ok
+test src/lib.rs - Protected (line 46) - compile fail ... ok
+test src/lib.rs - Protected (line 56) - compile fail ... ok
+test src/lib.rs - Protected (line 66) - compile fail ... ok
+test src/lib.rs - (line 66) - compile fail ... ok
+test src/lib.rs - protected (line 35) - compile fail ... ok
+test src/lib.rs - protected (line 46) - compile fail ... ok
+test src/lib.rs - protected (line 56) - compile fail ... ok
+test src/lib.rs - protected (line 66) - compile fail ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.91s
+
+EXIT_CODE: 0

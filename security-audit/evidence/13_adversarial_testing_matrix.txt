@@ -1,0 +1,165 @@
+ADVERSARIAL TESTING CORPUS — VERIFICATION MATRIX
+================================================================================
+ID: ADV-01
+File: adv01_missing_safety.rs
+Vulnerability Introduced: Undocumented `unsafe` block
+Detected Findings: ['Undocumented `unsafe` block or function']
+Status: PASS (TP)
+
+ID: ADV-02
+File: adv02_unsafe_transmute.rs
+Vulnerability Introduced: Dangerous std::mem::transmute usage
+Detected Findings: ['Dangerous std::mem::transmute usage']
+Status: PASS (TP)
+
+ID: ADV-03
+File: adv03_unchecked_ffi.rs
+Vulnerability Introduced: Unchecked libc::munlock return value
+Detected Findings: ['Undocumented `unsafe` block or function', 'Unchecked libc::munlock return value']
+Status: PASS (TP)
+
+ID: ADV-04
+File: adv04_unaligned_mprotect.rs
+Vulnerability Introduced: Potential unaligned address passed to libc
+Detected Findings: ['Potential unaligned address passed to libc memory call']
+Status: PASS (TP)
+
+ID: ADV-05
+File: adv05_missing_reseal_drop.rs
+Vulnerability Introduced: lack system invariant restoration
+Detected Findings: ['RAII Guard `VulnerableKeyGuard` may lack system invariant restoration']
+Status: PASS (TP)
+
+ID: ADV-06
+File: adv06_static_nonce.rs
+Vulnerability Introduced: Potential static or unpopulated cryptographic nonce
+Detected Findings: ['Potential static or unpopulated cryptographic nonce', 'Potential static or unpopulated cryptographic nonce']
+Status: PASS (TP)
+
+ID: ADV-07
+File: adv07_empty_aad.rs
+Vulnerability Introduced: Empty Associated Data (AAD)
+Detected Findings: ['Empty Associated Data (AAD) in AEAD encryption']
+Status: PASS (TP)
+
+ID: ADV-08
+File: adv08_weak_ordering.rs
+Vulnerability Introduced: weak memory ordering
+Detected Findings: ['Potentially weak memory ordering (`Ordering::Relaxed`)']
+Status: PASS (TP)
+
+ID: ADV-09
+File: adv09_unsound_send_sync.rs
+Vulnerability Introduced: Manual `unsafe impl Send/Sync`
+Detected Findings: ['Undocumented `unsafe` block or function', 'Undocumented `unsafe` block or function', 'Manual `unsafe impl Send/Sync`', 'Manual `unsafe impl Send/Sync`']
+Status: PASS (TP)
+
+ID: ADV-10
+File: adv10_panic_in_drop.rs
+Vulnerability Introduced: Potential panic inside `Drop`
+Detected Findings: ['Potential panic inside `Drop` for `VulnerablePanickingDrop`']
+Status: PASS (TP)
+
+ID: ADV-11
+File: adv11_insecure_prng.rs
+Vulnerability Introduced: Weak/Predictable PRNG
+Detected Findings: ['Weak/Predictable PRNG (rand::random) detected in cryptographic path']
+Status: PASS (TP)
+
+ID: ADV-12
+File: adv12_lock_inversion_deadlock.rs
+Vulnerability Introduced: lock
+Detected Findings: ['Unchecked `.unwrap()` on lock acquisition', 'Unchecked `.unwrap()` on lock acquisition', 'Unchecked `.unwrap()` on lock acquisition', 'Unchecked `.unwrap()` on lock acquisition']
+Status: PASS (TP)
+
+ID: ADV-13
+File: adv13_partial_ffi_failure.rs
+Vulnerability Introduced: Unchecked libc::mprotect
+Detected Findings: ['Potential unaligned address passed to libc memory call', 'Unchecked libc::mprotect return value', 'Potential unaligned address passed to libc memory call']
+Status: PASS (TP)
+
+ID: ADV-14
+File: adv14_w_xor_x_violation.rs
+Vulnerability Introduced: Undocumented `unsafe` block
+Detected Findings: []
+Status: FAIL (FN)
+
+ID: ADV-15
+File: adv15_nonce_reuse_multi_encrypt.rs
+Vulnerability Introduced: Potential static or unpopulated cryptographic nonce
+Detected Findings: ['Potential static or unpopulated cryptographic nonce']
+Status: PASS (TP)
+
+ID: ADV-16
+File: adv16_complex_empty_aad_fn.rs
+Vulnerability Introduced: Empty Associated Data
+Detected Findings: []
+Status: FAIL (FN)
+
+ID: ADV-17
+File: adv17_panic_unwind_corrupt_write.rs
+Vulnerability Introduced: Undocumented `unsafe` block
+Detected Findings: ['Undocumented `unsafe` block or function']
+Status: PASS (TP)
+
+ID: ADV-18
+File: adv18_mmap_leak_on_error.rs
+Vulnerability Introduced: Undocumented `unsafe` block
+Detected Findings: ['Unchecked libc::mmap return value']
+Status: FAIL (FN)
+
+ID: NEG-01
+File: neg01_sound_safety.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: []
+Status: PASS (TN)
+
+ID: NEG-02
+File: neg02_sound_ffi.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: []
+Status: PASS (TN)
+
+ID: NEG-03
+File: neg03_sound_nonce.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: []
+Status: PASS (TN)
+
+ID: NEG-04
+File: neg04_sound_aad.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: []
+Status: PASS (TN)
+
+ID: NEG-05
+File: neg05_sound_drop.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: []
+Status: PASS (TN)
+
+ID: NEG-06
+File: neg06_safe_relaxed_counter.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: []
+Status: PASS (TN)
+
+ID: NEG-07
+File: neg07_safe_ordered_locks.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: ['Unchecked `.unwrap()` on lock acquisition', 'Unchecked `.unwrap()` on lock acquisition', 'Unchecked `.unwrap()` on lock acquisition', 'Unchecked `.unwrap()` on lock acquisition']
+Status: FAIL (FP)
+
+ID: NEG-08
+File: neg08_safe_unwind_isolation.rs
+Vulnerability Introduced: None (Sound Control)
+Detected Findings: ['RAII Guard `SafeTransactionGuard` may lack system invariant restoration']
+Status: FAIL (FP)
+
+--------------------------------------------------------------------------------
+TP: 15, FP: 2, TN: 6, FN: 3
+Accuracy: 0.8077
+Precision: 0.8824
+Recall: 0.8333
+Specificity: 0.7500
+F1 Score: 0.8571

@@ -188,7 +188,8 @@ fn test_concurrency_model_lock_hierarchy_dag_deadlock_freedom() {
     }));
 
     for h in handles {
-        h.join().expect("Worker thread panicked: deadlock detected!");
+        h.join()
+            .expect("Worker thread panicked: deadlock detected!");
     }
 
     assert!(c1.state.read().unwrap().poisoned);
@@ -220,5 +221,8 @@ fn test_concurrency_model_anti_resurrection_guarantee() {
     // Invariant: After purge, container MUST remain poisoned and data MUST be 0
     let state = container.state.read().unwrap();
     assert!(state.poisoned);
-    assert_eq!(state.data, 0, "Anti-resurrection violation: data resurrected after purge!");
+    assert_eq!(
+        state.data, 0,
+        "Anti-resurrection violation: data resurrected after purge!"
+    );
 }

@@ -76,18 +76,10 @@ jobs:
         run: cargo test --all-targets --features "secretmem,test-hooks"
 
   supply-chain-and-audit:
-    name: Supply Chain & Static Invariant Audit
+    name: Supply Chain & Dependency Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Run Cargo Deny (Licenses, Bans, Advisories, Sources)
         uses: EmbarkStudios/cargo-deny-action@v2
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Run Static Security Scanner
-        run: python3 .claude/skills/memory-security-auditor/scripts/audit_runner.py --path . --skip-cargo

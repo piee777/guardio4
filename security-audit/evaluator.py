@@ -10,15 +10,12 @@ import os
 import sys
 from pathlib import Path
 
-# Add the memory-security-auditor skill scripts directory to Python path.
-# Override with MEMORY_SECURITY_AUDITOR_SCRIPTS if the skill lives elsewhere.
-SKILL_SCRIPTS = Path(
-    os.environ.get(
-        "MEMORY_SECURITY_AUDITOR_SCRIPTS",
-        str(Path.home() / ".claude/skills/memory-security-auditor/scripts"),
-    )
-)
-sys.path.insert(0, str(SKILL_SCRIPTS))
+# Point MEMORY_SECURITY_AUDITOR_SCRIPTS at a directory containing
+# audit_runner.py before running this evaluator locally.
+SCRIPTS_DIR = os.environ.get("MEMORY_SECURITY_AUDITOR_SCRIPTS")
+if not SCRIPTS_DIR:
+    sys.exit("Set MEMORY_SECURITY_AUDITOR_SCRIPTS to the audit runner's directory")
+sys.path.insert(0, SCRIPTS_DIR)
 from audit_runner import MemorySecurityAuditor
 
 FIXTURES_DIR = Path("security-audit/fixtures").resolve()

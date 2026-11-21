@@ -32,36 +32,7 @@ impl AntiDebug {
             return true;
         }
 
-        #[cfg(target_os = "linux")]
-        {
-            if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-                for line in status.lines() {
-                    if line.starts_with("TracerPid:") {
-                        let parts: Vec<&str> = line.split_whitespace().collect();
-                        if parts.len() >= 2
-                            && let Ok(pid) = parts[1].parse::<u32>()
-                            && pid != 0
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-
-        #[cfg(windows)]
-        // SAFETY: `IsDebuggerPresent` is an infallible Windows kernel query taking no pointer arguments
-        // and causing no side effects.
-        unsafe {
-            extern "system" {
-                fn IsDebuggerPresent() -> i32;
-            }
-            if IsDebuggerPresent() != 0 {
-                return true;
-            }
-        }
-
-        false
+        crate::platform::is_debugger_attached()
     }
 
     /// Simulates debugger attachment for automated security test suites.
@@ -80,11 +51,20 @@ impl AntiDebug {
     }
 
     /// Checks if a debugger has been detected or if emergency mode is active.
+    ///
+    /// # Performance & Trade-Off Note (Task 10a Optimization)
+    /// Reads atomic flags in-memory (< 1 ns) instead of performing synchronous
+    /// filesystem reads of `/proc/self/status` on every memory read.
+    ///
+    /// Trade-off: This check reflects the status up to one `GuardianThread` polling interval
+    /// stale (500ms by default). If a debugger attaches between ticks, `with_read` will not
+    /// detect it until the next watchdog tick. Container creation always performs an immediate
+    /// synchronous check via `AntiDebug::is_debugger_attached()`.
     #[inline(always)]
     pub fn is_emergency_active() -> bool {
-        DEBUGGER_DETECTED_FLAG.load(Ordering::SeqCst)
+        DEBUGGER_DETECTED_FLAG.load(Ordering::Acquire)
             || crate::registry::is_emergency_purge_active()
-            || Self::is_debugger_attached()
+            || SIMULATED_DEBUGGER_ATTACHED.load(Ordering::Acquire)
     }
 }
 

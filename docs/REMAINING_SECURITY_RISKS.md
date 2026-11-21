@@ -36,7 +36,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ## 3. In-Depth Analysis of Remaining Risks
 
 ### RSK-01: Plaintext Duplication and Escape via `ProtectedValue: Copy`
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/traits.rs:11`, `/home/adel/Desktop/Alpha secure/src/container.rs:176`
+* **Affected Component**: `src/traits.rs:11`, `src/container.rs:176`
 * **Mechanics**:
   The safety contract for `ProtectedValue` requires `Copy + Send + Sync + 'static`. In Rust, types that implement `Copy` are prohibited from implementing `Drop` (compiler error `E0184`).
   Consequently:
@@ -55,7 +55,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-02: Uninitialized Padding Byte Undefined Behavior in `#[protected]`
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/memory_guard_macros/src/lib.rs:68-75`
+* **Affected Component**: `memory_guard_macros/src/lib.rs:68-75`
 * **Mechanics**:
   The `#[protected]` macro accepts arbitrary structs with named fields, adds `#[repr(C)]`, and unconditionally emits `unsafe impl ProtectedValue for #data_struct_name {}`.
   For example:
@@ -86,7 +86,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-03: Emergency Purge Raw Pointer Data Race with Active Readers/Writers
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/container.rs:75-82`
+* **Affected Component**: `src/container.rs:75-82`
 * **Mechanics**:
   When a container is registered, its purge callback captures a raw memory pointer to its ciphertext:
   ```rust
@@ -111,7 +111,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-04: Watchdog Thread Suspension During External `ptrace` Attachment
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/watchdog.rs:91-146`
+* **Affected Component**: `src/watchdog.rs:91-146`
 * **Mechanics**:
   The `GuardianThread` inspects `/proc/self/status` for `TracerPid != 0` every 500ms.
   However, on Linux, when an interactive debugger or external tracer attaches using `ptrace(PTRACE_ATTACH, pid)`:
@@ -127,7 +127,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-05: Trivial Watchdog Evasion via `process_vm_readv` & `/proc/$PID/mem`
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/watchdog.rs:30-63`
+* **Affected Component**: `src/watchdog.rs:30-63`
 * **Mechanics**:
   `AntiDebug::is_debugger_attached` only detects tools that set `TracerPid` (i.e. standard `ptrace`).
   Attackers and memory scraping malware on Linux do not use `ptrace`. Instead, they use:
@@ -141,7 +141,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-06: Residual Plaintext in CPU Vector Registers (SIMD / YMM / ZMM)
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/crypto.rs:21-23`, `111-131`
+* **Affected Component**: `src/crypto.rs:21-23`, `111-131`
 * **Mechanics**:
   The `chacha20poly1305` crate uses hardware-accelerated vector instructions (AVX2, AVX-512, ARM Neon) to process 64-byte blocks. Plaintext blocks are loaded directly into 256-bit YMM or 512-bit ZMM CPU vector registers.
   While `MemoryGuard` calls `secure_zero()` on stack and heap memory buffers, userspace software **cannot scrub CPU hardware registers** without inline assembly (`vzeroall` / `pxor`).
@@ -153,7 +153,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-07: Plaintext Allocation Residue During In-Place Heap Reassignment
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/crypto.rs:99-103`
+* **Affected Component**: `src/crypto.rs:99-103`
 * **Mechanics**:
   In `AeadEngine::encrypt_in_place`:
   ```rust
@@ -173,7 +173,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-08: Physical Memory Locking (`mlock`) Exhaustion under `RLIMIT_MEMLOCK`
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/platform.rs:154-171`
+* **Affected Component**: `src/platform.rs:154-171`
 * **Mechanics**:
   On unprivileged Linux environments, non-root users have a strict `RLIMIT_MEMLOCK` resource quota (often 64 KiB or 512 KiB by default, checked via `ulimit -l`).
   Each `ShieldedKeyStore` allocates 3 virtual memory pages (12 KiB on 4 KiB architectures). When multiple containers are created, `libc::mlock` fails with `ENOMEM`.
@@ -186,7 +186,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-09: Invalid Representation Instantiation in Safe `ProtectedValue::from_slice`
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/traits.rs:29-44`, `59-61`
+* **Affected Component**: `src/traits.rs:29-44`, `59-61`
 * **Mechanics**:
   `ProtectedValue::from_slice(&[u8]) -> Self` is a safe function. It uses `MaybeUninit::assume_init()` to construct `Self` from arbitrary byte slices.
   Because blanket implementations were provided for `bool` and primitives, passing arbitrary bytes (e.g. `&[0x42]`) to `bool::from_slice` creates a `bool` with value `42`.
@@ -198,7 +198,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-10: Incomplete Core Dump Masking on macOS, BSD, and Windows
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/platform.rs:173-186`
+* **Affected Component**: `src/platform.rs:173-186`
 * **Mechanics**:
   `libc::madvise(..., MADV_DONTDUMP)` is Linux-specific. On macOS (Darwin) and Windows, core dump masking is unsupported. On FreeBSD, `MADV_NOCORE` is required but not implemented in `platform.rs`.
 * **Impact**:
@@ -209,7 +209,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-11: Co-Location of Split-Key Shares in the Same Virtual Page
-* **Affected Component**: `/home/adel/Desktop/Alpha secure/src/keystore.rs:61-74`
+* **Affected Component**: `src/keystore.rs:61-74`
 * **Mechanics**:
   The 2-out-of-2 XOR secret sharing scheme splits $K = S_A \oplus S_B$. However, both $S_A$ (offset 0..32), $S_B$ (offset 32..64), and the nonce (offset 64..76) reside in the **exact same virtual memory page** (`payload_ptr`).
 * **Impact**:

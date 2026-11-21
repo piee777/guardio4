@@ -1,4 +1,4 @@
-   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+   Compiling memory_guard v0.1.0 (.)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 14.55s
      Running tests/container_registry.rs (target/x86_64-unknown-linux-gnu/debug/build/memory_guard/a08dc7fa524e67d8/out/container_registry-a08dc7fa524e67d8)
 

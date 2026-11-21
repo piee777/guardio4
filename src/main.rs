@@ -80,7 +80,7 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(800));
             let _ = vault_reader.with_read(|data| {
                 println!(
-                    "  [Reader Thread] Audit Verified -> Balance: ${:.2} | Tx Counter: {}",
+                    "  [Reader Thread] State Checked -> Balance: ${:.2} | Tx Counter: {}",
                     data.reserve_balance, data.transaction_counter
                 );
             });
@@ -114,10 +114,10 @@ fn main() {
     let _ = reader_handle.join();
     let _ = rotator_handle.join();
 
-    // Final verification of state integrity
+    // Final check of state integrity
     shared_vault
         .with_read(|final_data| {
-            println!("\n[+] Final Verified State across all concurrent threads:");
+            println!("\n[+] Final State across concurrent threads:");
             println!("    Vault ID:             {}", final_data.vault_id);
             println!(
                 "    Final Reserve:        ${:.2}",
@@ -135,6 +135,6 @@ fn main() {
         .expect("Final read failed");
 
     println!("\n=================================================================");
-    println!(" ✅ Hardware Guard Pages & PROT_NONE Shielding VERIFIED & PASSED ");
+    println!(" ✅ Hardware Guard Pages & PROT_NONE Shielding Execution Finished ");
     println!("=================================================================");
 }

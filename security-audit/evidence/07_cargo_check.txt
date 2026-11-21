@@ -1,4 +1,4 @@
-   Compiling memory_guard_macros v0.1.0 (/home/adel/Desktop/Alpha secure/memory_guard_macros)
-    Checking memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+   Compiling memory_guard_macros v0.1.0 (./memory_guard_macros)
+    Checking memory_guard v0.1.0 (.)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.44s
 EXIT_CODE: 0

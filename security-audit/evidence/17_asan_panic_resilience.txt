@@ -1,4 +1,4 @@
-   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+   Compiling memory_guard v0.1.0 (.)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 2.30s
      Running tests/panic_resilience.rs (target/x86_64-unknown-linux-gnu/debug/build/memory_guard/4439cc123206fe90/out/panic_resilience-4439cc123206fe90)
 

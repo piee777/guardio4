@@ -6,7 +6,7 @@ use crate::crypto::{
     AeadEngine, ReconstructedKey, generate_nonce, generate_split_key_shares, secure_zero,
 };
 use crate::error::SecurityError;
-use crate::keystore::ShieldedKeyStore;
+use crate::keystore::{KeyStoreBackend, ShieldedKeyStore};
 use crate::platform::{LockPolicy, lock_and_mask_memory, unlock_memory};
 use crate::registry::{
     allocate_container_id, is_emergency_purge_active, register_active_container_with_id,
@@ -36,6 +36,18 @@ pub fn set_test_post_check_handoff_barrier(barrier: Option<Arc<std::sync::Barrie
         *lock = barrier;
     }
 }
+
+// These hooks deliberately publish raw reconstructed key material to the
+// adversarial measurement harness. They are compiled only with `test-hooks`
+// so production builds never copy the key outside its transient stack frame.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub static TEST_LAST_RECONSTRUCTED_KEY_ADDR: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub static TEST_LAST_RECONSTRUCTED_KEY_BYTES: RwLock<[u8; 32]> = RwLock::new([0u8; 32]);
 
 /// Internal synchronized state of a protected container.
 struct ContainerState {
@@ -166,11 +178,24 @@ impl<T: ProtectedValue> ProtectedMemory<T> {
         self.inner.policy
     }
 
+    /// Returns the active keystore backend of this protected container.
+    pub fn backend(&self) -> KeyStoreBackend {
+        self.inner.shielded_keys.backend()
+    }
+
     pub fn emergency_zeroize(&self) {
         self.inner.emergency_zeroize();
     }
 
     /// Decrypts the value into an aligned stack buffer and returns a RAII `ProtectedReadGuard`.
+    ///
+    /// # Security Warning (RSK-01: Plaintext Copy Escape)
+    /// Because `T: ProtectedValue` implements `Copy`, dereferencing the returned guard
+    /// (`let leaked = *guard;`) silently copies the plaintext secret onto the caller's stack frame
+    /// or unmanaged heap, escaping `mlock` RAM pinning and zeroization.
+    ///
+    /// Callers must NEVER dereference `*guard` to store or move the value out of the temporary scope.
+    /// Prefer scoped borrowing via `with_read` or `with_secret_view`.
     pub fn read(&self) -> Result<ProtectedReadGuard<'_, T>, SecurityError> {
         if self.is_poisoned() {
             return Err(SecurityError::MemoryPoisoned);
@@ -197,6 +222,17 @@ impl<T: ProtectedValue> ProtectedMemory<T> {
             let key_guard = self.inner.shielded_keys.lift()?;
             key_guard.reconstruct_key()
         };
+
+        #[cfg(feature = "test-hooks")]
+        {
+            TEST_LAST_RECONSTRUCTED_KEY_ADDR.store(
+                full_key.as_bytes().as_ptr() as usize,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            if let Ok(mut lock) = TEST_LAST_RECONSTRUCTED_KEY_BYTES.write() {
+                *lock = *full_key.as_bytes();
+            }
+        }
 
         if let Ok(guard) = TEST_READ_INTERLEAVING_BARRIER.read()
             && let Some(barrier) = guard.as_ref()
@@ -282,6 +318,17 @@ impl<T: ProtectedValue> ProtectedMemory<T> {
             key_guard.reconstruct_key()
         };
 
+        #[cfg(feature = "test-hooks")]
+        {
+            TEST_LAST_RECONSTRUCTED_KEY_ADDR.store(
+                full_key.as_bytes().as_ptr() as usize,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            if let Ok(mut lock) = TEST_LAST_RECONSTRUCTED_KEY_BYTES.write() {
+                *lock = *full_key.as_bytes();
+            }
+        }
+
         let mut decrypted_bytes = Zeroizing::new(raw_bytes);
         let ad = self.associated_data();
 
@@ -322,9 +369,27 @@ impl<T: ProtectedValue> ProtectedMemory<T> {
     }
 
     /// Scoped read access with automatic volatile wiping of the stack buffer on exit.
+    ///
+    /// # Security Warning (RSK-01: Plaintext Copy Escape)
+    /// Calling `let leaked = *val;` inside the closure implicitly copies the plaintext secret
+    /// onto the caller's stack frame. To prevent accidental copying, use `with_secret_view`.
     pub fn with_read<R, F: FnOnce(&T) -> R>(&self, f: F) -> Result<R, SecurityError> {
         let guard = self.read()?;
         Ok(f(&*guard))
+    }
+
+    /// Scoped read access with a non-dereferenceable `SecretView`, mitigating RSK-01 plaintext copy escapes.
+    ///
+    /// Unlike `with_read` which passes `&T` (allowing `let leaked = *val;` when `T: Copy`),
+    /// `with_secret_view` passes `&SecretView<'_, T>`, which does NOT implement `Deref` or `Copy`.
+    /// Callers cannot accidentally copy the secret via dereferencing.
+    pub fn with_secret_view<R, F: FnOnce(&SecretView<'_, T>) -> R>(
+        &self,
+        f: F,
+    ) -> Result<R, SecurityError> {
+        let guard = self.read()?;
+        let view = SecretView::new(&*guard);
+        Ok(f(&view))
     }
 
     /// Scoped write access with dynamic re-keying and volatile wiping on exit.
@@ -416,6 +481,18 @@ impl<T: ProtectedValue> ConcurrentProtected<T> {
         guard.with_read(f)
     }
 
+    /// Scoped read access with a non-dereferenceable `SecretView`, mitigating RSK-01 plaintext copy escapes.
+    pub fn with_secret_view<R, F: FnOnce(&SecretView<'_, T>) -> R>(
+        &self,
+        f: F,
+    ) -> Result<R, SecurityError> {
+        let guard = self
+            .inner
+            .read()
+            .map_err(|_| SecurityError::MemoryPoisoned)?;
+        guard.with_secret_view(f)
+    }
+
     pub fn with_write<R, F: FnOnce(&mut T) -> R>(&self, f: F) -> Result<R, SecurityError> {
         let mut guard = self
             .inner
@@ -445,6 +522,15 @@ impl<T: ProtectedValue> ConcurrentProtected<T> {
             guard.shielded_key_address()
         } else {
             0
+        }
+    }
+
+    /// Returns the active keystore backend of this protected container.
+    pub fn backend(&self) -> KeyStoreBackend {
+        if let Ok(guard) = self.inner.read() {
+            guard.backend()
+        } else {
+            KeyStoreBackend::MmapProtNone
         }
     }
 
@@ -495,6 +581,57 @@ impl<'a, T: ProtectedValue> Drop for ProtectedReadGuard<'a, T> {
             );
             secure_zero(slice);
         }
+    }
+}
+
+/// A restricted scoped view into a protected container that mitigates RSK-01 plaintext copy escapes.
+///
+/// Unlike plain `&T` (which allows `let leaked: T = *v;` when `T: Copy`),
+/// `SecretView<'a, T>` intentionally does NOT implement `Deref` or `Copy`.
+/// Callers cannot accidentally copy the secret out via dereference.
+pub struct SecretView<'a, T: ProtectedValue> {
+    inner: &'a T,
+}
+
+impl<'a, T: ProtectedValue> SecretView<'a, T> {
+    #[inline(always)]
+    pub(crate) fn new(inner: &'a T) -> Self {
+        Self { inner }
+    }
+
+    /// Explicitly inspects the secret via a scoped callback.
+    ///
+    /// # Security Note
+    /// Avoid copying or cloning the borrowed reference inside `f`.
+    #[inline(always)]
+    pub fn inspect<R, F: FnOnce(&T) -> R>(&self, f: F) -> R {
+        f(self.inner)
+    }
+
+    /// Borrows the underlying secret memory as raw bytes.
+    ///
+    /// # Security Note
+    /// This is an **explicit escape hatch**: the returned slice can be copied
+    /// (e.g. `.to_vec()`) into unmanaged memory that is neither pinned nor
+    /// zeroized. `SecretView` prevents *accidental* dereference copies, not
+    /// deliberate extraction. Prefer `inspect` for scoped access.
+    #[inline(always)]
+    pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: T implements ProtectedValue, guaranteeing continuous initialized memory.
+        unsafe {
+            std::slice::from_raw_parts(
+                self.inner as *const T as *const u8,
+                std::mem::size_of::<T>(),
+            )
+        }
+    }
+}
+
+impl<'a, T: ProtectedValue> std::fmt::Debug for SecretView<'a, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretView")
+            .field("value", &"[REDACTED_PROTECTED_MEMORY]")
+            .finish()
     }
 }
 

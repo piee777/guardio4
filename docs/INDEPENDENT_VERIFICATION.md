@@ -42,7 +42,7 @@ Every security claim was investigated and classified into one of four formal tie
 ## 2. Cryptographic Audit
 
 ### 2.1 ChaCha20-Poly1305 Implementation & Primitives
-* **Files**: `/home/adel/Desktop/Alpha secure/src/crypto.rs:1-132`
+* **Files**: `src/crypto.rs:1-132`
 * **Primitive**: RFC 8439 ChaCha20-Poly1305 AEAD (`chacha20poly1305 = "0.11.0"` crate from RustCrypto).
 * **Key Size**: 256 bits (32 bytes).
 * **Nonce Size**: 96 bits (12 bytes).
@@ -85,19 +85,19 @@ Every security claim was investigated and classified into one of four formal tie
   `src/container.rs` was refactored so that container ID allocation precedes encryption (`allocate_container_id()`), and `self.associated_data()` strictly returns `self.registration_id.to_le_bytes()`. Verified via `tests/concurrency_audit_pocs.rs`.
 
 ### 2.4 Authentication Failure Behavior
-* **Files**: `/home/adel/Desktop/Alpha secure/src/crypto.rs:107-132`
+* **Files**: `src/crypto.rs:107-132`
 * **Audit Verdict**: **VERIFIED**
 * **Evidence**:
   `AeadEngine::decrypt_in_place` calls `cipher.decrypt(&nonce, payload)`. If ciphertext, tag, or AD is modified by 1 bit, `decrypt` returns `Err`. The code maps this to `Err(SecurityError::AuthenticationFailure)`. Crucially, `*buffer = plaintext` is bypassed, ensuring corrupted or partial plaintext is never exposed. Tested comprehensively across all bit positions in `tests/cryptographic_security.rs:32-55` and `tests/fuzz_and_invariants.rs:27-53`.
 
 ### 2.5 Fork and Process Restart Safety
-* **Files**: `/home/adel/Desktop/Alpha secure/src/crypto.rs:28-32`
+* **Files**: `src/crypto.rs:28-32`
 * **Audit Verdict**: **VERIFIED**
 * **Evidence**:
   Entropy generation calls `getrandom::fill(&mut buf)`. On Linux, this invokes the `SYS_getrandom` system call directly into kernel CSPRNG pools. Unlike userspace PRNGs with static internal state (such as Xoshiro256++), `getrandom(2)` is fork-safe, VM-clone-safe, and thread-safe.
 
 ### 2.6 Temporary Key Residue in Stack Memory
-* **Files**: `/home/adel/Desktop/Alpha secure/src/keystore.rs:177-182`, `src/crypto.rs:61-71`
+* **Files**: `src/keystore.rs:177-182`, `src/crypto.rs:61-71`
 * **Audit Verdict**: **PARTIALLY VERIFIED (Defect Identified and Remediated)**
 * **Evidence**:
   While `ReconstructedKey` implements `ZeroizeOnDrop`, intermediate key material (`full_key` in `generate_split_key_shares`, and `key_a`, `key_b` in `reconstruct_key`) existed as bare `[u8; 32]` stack arrays. In Rust, primitive arrays do not implement `Drop`. When functions returned, key shares remained in unscrubbed stack frames.
@@ -109,7 +109,7 @@ Every security claim was investigated and classified into one of four formal tie
 ## 3. Memory Protection Audit
 
 ### 3.1 Virtual Memory Syscalls (`mmap`, `munmap`, `mprotect`, `mlock`, `madvise`)
-* **Files**: `/home/adel/Desktop/Alpha secure/src/platform.rs`, `/home/adel/Desktop/Alpha secure/src/keystore.rs`
+* **Files**: `src/platform.rs`, `src/keystore.rs`
 
 | Syscall | Code Location | Implementation Verification | Safety Contract Status |
 | :--- | :--- | :--- | :--- |
@@ -120,7 +120,7 @@ Every security claim was investigated and classified into one of four formal tie
 | **`madvise`** | `src/platform.rs:175-186` | Sets `MADV_DONTDUMP` (Linux only) | **VERIFIED** (Unlock leak fixed) |
 
 ### 3.2 Page Resealing During Drop & Panic Unwinds
-* **File**: `/home/adel/Desktop/Alpha secure/src/keystore.rs:202-207`
+* **File**: `src/keystore.rs:202-207`
 * **Audit Verdict**: **INCORRECT (Vulnerability Confirmed and Remediated)**
 * **Analysis**:
   Prior code executed `let _ = set_page_protection(...)`. If `mprotect` failed during `KeyStoreGuard::drop`:
@@ -132,7 +132,7 @@ Every security claim was investigated and classified into one of four formal tie
   `KeyStoreGuard::drop` was patched to detect errors and immediately abort the process via `std::process::abort()`, preventing insecure execution.
 
 ### 3.3 Page Alignment Arithmetic & Integer Overflow
-* **File**: `/home/adel/Desktop/Alpha secure/src/platform.rs:148-153`, `213-218`
+* **File**: `src/platform.rs:148-153`, `213-218`
 * **Audit Verdict**: **PARTIALLY VERIFIED (Defect Identified and Remediated)**
 * **Analysis**:
   Calculations performed unchecked arithmetic: `(offset + len + page_size - 1) & !(page_size - 1)`.
@@ -141,7 +141,7 @@ Every security claim was investigated and classified into one of four formal tie
   Replaced with checked arithmetic using `.checked_add()`.
 
 ### 3.4 Resource Leak on Partial Syscall Failure
-* **File**: `/home/adel/Desktop/Alpha secure/src/platform.rs:175-186`
+* **File**: `src/platform.rs:175-186`
 * **Audit Verdict**: **INCORRECT (Bug Confirmed and Remediated)**
 * **Analysis**:
   In `lock_and_mask_memory`, if `mlock` succeeded but `madvise(MADV_DONTDUMP)` failed under `LockPolicy::Strict`, the function returned `Err` without calling `munlock`. The process permanently leaked its `RLIMIT_MEMLOCK` quota.
@@ -171,7 +171,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
 ```
 
 ### 4.2 Heap Reallocation Plaintext Residue
-* **File**: `/home/adel/Desktop/Alpha secure/src/crypto.rs:99-103`
+* **File**: `src/crypto.rs:99-103`
 * **Audit Verdict**: **PARTIALLY VERIFIED**
 * **Analysis**:
   In `AeadEngine::encrypt_in_place`, `cipher.encrypt(&nonce, payload)` allocates a new `Vec<u8>` for ciphertext, and then `*buffer = ciphertext` drops the original vector holding plaintext. Standard `Vec::drop` does not zeroize memory. Plaintext remnants can linger in freed allocator arenas.
@@ -181,7 +181,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
 ## 5. Concurrency and Registry Audit
 
 ### 5.1 Emergency Purge Data Race
-* **File**: `/home/adel/Desktop/Alpha secure/src/container.rs:75-82`
+* **File**: `src/container.rs:75-82`
 * **Audit Verdict**: **VERIFIED (Defect Remediated)**
 * **Analysis**:
   The purge closure originally captured `cipher_ptr: usize` and wrote zeroes via `slice.from_raw_parts_mut` without synchronizing with readers, creating a concurrent read/write data race.
@@ -189,7 +189,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
   `ProtectedMemory` was refactored to encapsulate ciphertext within an internal `RwLock<ContainerState>` wrapped in `ProtectedContainerInner`. The purge callback captures an `Arc<ProtectedContainerInner>` and acquires `state.write()` before zeroizing `ciphertext` with `secure_zero(&mut state.ciphertext)`. Readers access `ciphertext` under `state.read()`, guaranteeing complete mutual exclusion. Verified via `tests/concurrency_audit_pocs.rs`.
 
 ### 5.2 Write Resurrection
-* **File**: `/home/adel/Desktop/Alpha secure/src/container.rs:369-395`
+* **File**: `src/container.rs:369-395`
 * **Audit Verdict**: **VERIFIED (Defect Remediated)**
 * **Analysis**:
   `ProtectedWriteGuard::drop` previously evaluated poisoning state before encryption and key derivation. If emergency purge occurred while the writer was holding the guard, newly encrypted ciphertext was committed over wiped buffers.
@@ -197,7 +197,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
   `ProtectedWriteGuard::drop` now acquires `state.write()` prior to commit. Under the write lock, it checks `if state.poisoned || AntiDebug::is_emergency_active() || is_emergency_purge_active()`. If true, write-back is immediately aborted and the local stack value is zeroized, completely eliminating write resurrection. Verified via `test_write_resurrection_after_emergency_purge` and `test_concurrent_purge_writer_race_anti_resurrection`.
 
 ### 5.3 Registry Mutex Poisoning Disables Purge
-* **File**: `/home/adel/Desktop/Alpha secure/src/registry.rs:21-50`
+* **File**: `src/registry.rs:21-50`
 * **Audit Verdict**: **INCORRECT (Vulnerability Confirmed and Remediated)**
 * **Analysis**:
   Every registry function used `if let Ok(mut reg) = get_registry().lock()`. If any container purge callback panicked, the `ACTIVE_CONTAINERS` mutex became poisoned. Subsequent calls to `purge_all_active_containers()` silently did nothing!
@@ -211,7 +211,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
 ## 6. ProtectedValue and Procedural Macro Audit
 
 ### 6.1 Uninitialized Padding Bytes Undefined Behavior
-* **Files**: `/home/adel/Desktop/Alpha secure/src/traits.rs:11-45`, `/home/adel/Desktop/Alpha secure/memory_guard_macros/src/lib.rs:68-75`
+* **Files**: `src/traits.rs:11-45`, `memory_guard_macros/src/lib.rs:68-75`
 * **Audit Verdict**: **VERIFIED (Defect Remediated)**
 * **Analysis**:
   The procedural macro `#[protected]` previously accepted arbitrary structs and unconditionally emitted `unsafe impl ProtectedValue`, copying uninitialized padding bytes into initialized slices and leaking sensitive stack residue.
@@ -222,7 +222,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
   4. Verified via 12 compile-fail doctests and Miri-tested struct validation.
 
 ### 6.2 Invalid Representation UB in Safe `from_slice` (`bool`)
-* **File**: `/home/adel/Desktop/Alpha secure/src/traits.rs:29-44`, `59-61`
+* **File**: `src/traits.rs:29-44`, `59-61`
 * **Audit Verdict**: **VERIFIED (Defect Remediated)**
 * **Analysis**:
   `from_slice` was a safe function that performed unrestricted transmutation via `assume_init()`. Passing invalid bit patterns (e.g. `0x02..=0xFF` for `bool`, surrogates for `char`, or `0` for `NonZero*`) produced invalid Rust representations, causing immediate LLVM branch miscompilations and `SIGILL`.
@@ -233,7 +233,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
   4. Tested comprehensively in Miri (`cargo +nightly miri test --test protected_value_soundness`) with 0 UB detected.
 
 ### 6.3 Plaintext Extraction via `Copy` Trait
-* **File**: `/home/adel/Desktop/Alpha secure/src/traits.rs:11`
+* **File**: `src/traits.rs:11`
 * **Audit Verdict**: **PARTIALLY VERIFIED (Documented Architectural Limitation)**
 * **Analysis**:
   Because `ProtectedValue` requires `Copy`, `T` cannot implement `Drop` or `ZeroizeOnDrop`. Any caller executing `let leak = container.with_read(|v| *v)?` duplicates the plaintext into ordinary, unpinned, unzeroized RAM, defeating the RAII scope guard. Rust language rules prohibit safe enforcement against caller duplication when `T: Copy`. Explicitly documented in `docs/THREAT_MODEL.md` and `docs/CRITICAL_REMEDIATION.md`.
@@ -243,7 +243,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
 ## 7. Watchdog and Threat Model Audit
 
 ### 7.1 Watchdog Capabilities vs. Reality
-* **File**: `/home/adel/Desktop/Alpha secure/src/watchdog.rs`
+* **File**: `src/watchdog.rs`
 
 | Threat / Claim | Claimed Protection | Actual Technical Reality | Verdict |
 | :--- | :--- | :--- | :--- |
@@ -266,7 +266,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
 ## 8. Benchmark Verification
 
 ### 8.1 Empirical Reproducibility & Measurement Analysis
-* **Files**: `/home/adel/Desktop/Alpha secure/benches/memory_guard_benchmarks.rs`, `/home/adel/Desktop/Alpha secure/target/criterion/`
+* **Files**: `benches/memory_guard_benchmarks.rs`, `target/criterion/`
 * **Host Environment**: Linux 7.2.7-1-cachyos, Release Profile.
 
 ### 8.2 Published README Claims vs. Criterion Raw Data

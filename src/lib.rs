@@ -13,13 +13,15 @@ use std::sync::Arc;
 
 // Re-export public API items
 pub use container::{
-    ConcurrentProtected, ProtectedMemory, ProtectedReadGuard, ProtectedWriteGuard,
+    ConcurrentProtected, ProtectedMemory, ProtectedReadGuard, ProtectedWriteGuard, SecretView,
 };
 pub use crypto::{KEY_SIZE, NONCE_SIZE, TAG_SIZE, secure_zero};
 pub use error::SecurityError;
-pub use keystore::{KeyStoreGuard, ShieldedKeyStore};
+#[cfg(all(target_os = "linux", feature = "secretmem"))]
+pub use keystore::SecretMemKeyStore;
+pub use keystore::{KeyStoreBackend, KeyStoreGuard, ShieldedKeyStore};
 pub use platform::{
-    LockPolicy, get_system_page_size, harden_process, is_dontdump_supported,
+    LockPolicy, PlatformMemoryBackend, get_system_page_size, harden_process, is_dontdump_supported,
     is_guard_pages_supported, is_memlock_supported,
 };
 pub use registry::{get_active_container_count, purge_all_active_containers};

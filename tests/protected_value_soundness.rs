@@ -223,3 +223,20 @@ fn test_plaintext_error_path_cleanup_zeroizing() {
     // that any `?` early return on from_slice() volatile-scrubs the decrypted plaintext buffer.
     drop(buffer);
 }
+
+#[test]
+fn test_secret_view_mitigates_plaintext_copy_escape() {
+    let secret = 0xCAFE_BABE_1337_DEADu64;
+    let container = secret.protect().expect("Container creation failed");
+
+    // with_secret_view provides a non-dereferenceable view
+    let byte_check = container
+        .with_secret_view(|view| {
+            // view does not implement Deref, so `*view` does not produce `u64`
+            assert_eq!(view.inspect(|v| *v), secret);
+            view.as_bytes().to_vec()
+        })
+        .expect("with_secret_view failed");
+
+    assert_eq!(byte_check, secret.to_ne_bytes());
+}

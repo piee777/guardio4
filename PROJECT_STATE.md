@@ -1,15 +1,15 @@
 # MemoryGuard: Project Architecture & Session Handover State
 
-**Status**: Critical Security Defect Remediation Complete (Hardened Research Prototype)  
+**Status**: Research Prototype (Explicitly NOT Production-Ready)  
 **Language**: Rust (Edition 2024, compatible with Rust 1.85+)  
-**Location**: `/home/adel/Desktop/Alpha secure`  
-**Latest Verification**: 58/58 tests passed (46 unit/integration/stress + 12 compile-fail doctests); Clippy `-D warnings` clean; zero compiler warnings; rustfmt compliant; memory-security-auditor verified.
+**Location**: repository root (`.`)  
+**Test Suite**: 80/80 tests passed default (68 native + 12 compile-fail doctests); 85/85 with `--features secretmem` (73 native + 12 doctests); 82/82 with `--features test-hooks`; 87/87 with `--features secretmem,test-hooks`. The opt-in `test-hooks` feature contains the reconstructed-key instrumentation used only by the in-flight sampler tests and must never be enabled in production. Clippy `-D warnings` clean; zero compiler warnings; rustfmt compliant; cargo-deny clean.
 
 ---
 
 ## 1. Executive Summary & Defensible Purpose
 
-`MemoryGuard` is a high-assurance runtime memory protection library engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables in process memory.
+`MemoryGuard` is a runtime memory protection research prototype engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables in process memory.
 
 Instead of keeping secrets in plaintext in ordinary heap or stack allocations, variables reside as **ephemeral ChaCha20-Poly1305 AEAD ciphertext** bound to container identities via associated data. Encryption keys are split into independent **2-out-of-2 XOR shares** stored inside **hardware MMU `PROT_NONE` guard pages**. Plaintext is transiently decrypted only during the strict lexical scope of RAII guards or scoped closures, followed by immediate zeroization via `zeroize`.
 
@@ -50,7 +50,7 @@ Instead of keeping secrets in plaintext in ordinary heap or stack allocations, v
 
 ### F. ProtectedValue Soundness & Macro Compile-Time Verification
 - `ProtectedValue` safe deserialization: `from_slice(src) -> Result<Self, SecurityError>`.
-- Strict representation validation for types with restricted bit patterns (`bool`, `char`, `NonZero*`), completely eliminating undefined behavior from invalid bit patterns.
+- Strict representation validation for types with restricted bit patterns (`bool`, `char`, `NonZero*`), eliminating undefined behavior from invalid bit patterns.
 - `#[protected]` procedural macro injects static compile-time assertions proving `size_of::<Struct>() == sum of field sizes`, rejecting structs with uninitialized padding bytes, references (`&T`), or raw pointers (`*const T`).
 - Validated under Miri (`cargo miri`) and 12 compile-fail tests.
 

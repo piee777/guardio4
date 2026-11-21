@@ -1,138 +1,154 @@
 # MemoryGuard 🛡️
 
-**OS-Enforced Runtime Memory Protection & Obfuscation Framework for Rust**
+**Runtime Memory Protection & Obfuscation Research Prototype in Rust**
 
-`MemoryGuard` is an open-source, defense-in-depth memory security library engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables (cryptographic keys, financial records, session tokens, master passwords) in process memory.
-
-> ⚠️ **Verification Status Notice**: `MemoryGuard` is a security research and educational prototype. It is **not declared production-ready**. Consult [docs/CRITICAL_REMEDIATION.md](docs/CRITICAL_REMEDIATION.md), [docs/INDEPENDENT_VERIFICATION.md](docs/INDEPENDENT_VERIFICATION.md), and [docs/REMAINING_SECURITY_RISKS.md](docs/REMAINING_SECURITY_RISKS.md) for full remediation reports, audit matrices, and structural limitations.
+> ⚠️ **RESEARCH PROTOTYPE NOTICE**: `MemoryGuard` is an experimental defense-in-depth security research prototype. It is **explicitly NOT declared production-ready**. It provides userspace memory obfuscation primitives, **not** hardware enclave attestation or kernel-level isolation.
 
 ---
 
-## 1. Security Architecture
+## 1. Threat Model & Security Boundaries (What MemoryGuard CANNOT Protect Against)
 
-Rather than keeping secrets as plaintext in ordinary heap or stack allocations, `MemoryGuard` stores data as **authenticated ChaCha20-Poly1305 ciphertext** bound to container identities via associated data. Keys are split into **2-out-of-2 XOR shares** ($K = S_A \oplus S_B$) allocated in dedicated **virtual memory `PROT_NONE` guard pages**.
+Before considering MemoryGuard, understand what userspace runtime memory protection **cannot** defend against:
 
-Plaintext is reconstructed **transiently only within the strict lexical scope of RAII closures**, followed by immediate volatile zeroization via `zeroize`.
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        ProtectedMemory<T>                              │
-│                                                                        │
-│  Heap RAM: Pinned via mlock & MADV_DONTDUMP (Linux)                    │
-│  ┌──────────────────────────────────────────────────────────────────┐  │
-│  │ Encrypted Ciphertext + Poly1305 Tag (ChaCha20-Poly1305 AEAD)      │  │
-│  └──────────────────────────────────────────────────────────────────┘  │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-               Key Reconstruction   │ $K = S_A \oplus S_B$
-               Only inside transient│ (Bound to lexical scope of closure)
-               permission lifter    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│             ShieldedKeyStore (3 Contiguous 4KiB Pages)                 │
-│                                                                        │
-│  ┌────────────────────┬────────────────────────┬────────────────────┐  │
-│  │ Lower Guard Page   │ Shielded Payload Page  │ Upper Guard Page   │  │
-│  │ (PROT_NONE)        │ (PROT_NONE by default) │ (PROT_NONE)        │  │
-│  │ Kernel MMU Trap    │ Holds $S_A, S_B$, Nonce│ Kernel MMU Trap    │  │
-│  └────────────────────┴────────────────────────┴────────────────────┘  │
-│                           ▲                                            │
-│                           │ Scoped Transient Lifter                    │
-│                           │ (KeyStoreGuard: PROT_READ|WRITE)           │
-└───────────────────────────┴────────────────────────────────────────────┘
-```
+1. **Privileged Memory Readers (Root, Kernel, Arbitrary Direct Map Readers)**:
+   An attacker with root, `CAP_SYS_PTRACE`, or kernel execution can inspect physical RAM directly, modify page tables, or read `/proc/<pid>/mem`. Userspace memory encryption cannot defend against a compromised kernel or root user.
+2. **In-Flight Stack & Register Plaintext Exposure**:
+   Secrets *must* exist as plaintext on the CPU stack and in processor registers during active computation (`with_read`, `with_write`). Any memory reader or debugger sampling memory while a closure is executing captures the plaintext secret. Empirical sampling measured in `tests/adversarial_break_tests.rs` demonstrated in-flight hit rates ranging from ~2.08% (0 µs hold) to ~98.8% (100 µs hold).
+3. **`/proc/<pid>/mem` Access under Default `mmap` Backend**:
+   Because ciphertext and key shares reside in the same process address space under the default `mmap` backend, an attacker with ptrace access to `/proc/<pid>/mem` bypasses `PROT_NONE` via kernel `FOLL_FORCE`, extracting both keys and ciphertext simultaneously. (Mitigated by the experimental `memfd_secret` backend).
+4. **In-Process Arbitrary Code Execution (ROP / Shellcode)**:
+   If an attacker achieves arbitrary code execution inside the process, they possess the process's own credentials and can invoke `mprotect` directly on the payload address, read `/proc/self/mem`, or call `with_read`.
+5. **Caller Leaks & the `Copy` Escape Hazard (RSK-01)**:
+   Because `ProtectedValue` requires `Copy`, calling `let leaked = *val;` inside `with_read(|val| ...)` silently copies plaintext out of MemoryGuard's memory locking and zeroization controls. `with_secret_view` reduces accidental copying, but cannot stop deliberate leakage.
+6. **Hardware & Side-Channel Attacks**:
+   MemoryGuard does not protect against cold-boot DRAM freezing, physical bus interposers, Rowhammer, or microarchitectural speculative execution attacks (Spectre, Meltdown).
+7. **OS-Specific Platform Bypasses & Limitations (Windows & Apple macOS)**:
+   - **Windows Crash/MiniDump Exclusion**: Windows lacks a direct per-page memory masking syscall analogous to Linux `MADV_DONTDUMP`. While `VirtualLock` pins pages in the working set, unhandled crash dumps (`MiniDumpWriteDump` without custom exclusion filter callbacks) can capture keystore pages.
+   - **Windows Process Introspection**: Callers holding `PROCESS_VM_READ` or `SeDebugPrivilege` can read memory via `ReadProcessMemory`, bypassing userspace page protections.
+   - **macOS `MADV_NOCORE` Support**: macOS does not support Linux `MADV_DONTDUMP`. MemoryGuard requests `madvise(..., MADV_NOCORE)` on Apple Darwin; however, full-system core dumps or diagnostic reports under disabled SIP can still capture userspace RAM.
+   - **`memfd_secret` Exclusivity**: Kernel direct-map removal (`memfd_secret`) is Linux-exclusive (Linux kernel >= 5.14). On Windows and macOS, MemoryGuard operates strictly on the hardware MMU `VirtualProtect`/`mprotect` guarded architecture; setting `LockPolicy::RequireSecretMem` on Windows or macOS strictly returns `Err(SecurityError::UnsupportedPlatform("memfd_secret is only available on Linux"))`.
 
 ---
 
-## 2. Verified Core Capabilities
+## 2. What MemoryGuard DOES Provide (Defensible Purpose)
 
-* **ChaCha20-Poly1305 AEAD Encryption**:
-  Authenticated encryption via the audited `chacha20poly1305` crate (RustCrypto). Verifies a 128-bit Poly1305 tag over ciphertext and associated data (bound to container registration ID). Any memory tampering or bit-flipping immediately returns `SecurityError::AuthenticationFailure`.
-* **Virtual Memory Guard Pages & `PROT_NONE` Shielding**:
-  Key shares reside on an aligned virtual memory page sandwiched between permanent `PROT_NONE` guard pages. Resting permission is `PROT_NONE`. Access requires scoped RAII lifters that re-seal permissions upon exit or immediately abort the process if resealing fails.
-* **2-out-of-2 XOR Secret Sharing**:
-  Encryption keys are split into independent random shares ($K = S_A \oplus S_B$) derived from the OS CSPRNG (`getrandom`). Reconstructed keys implement `ZeroizeOnDrop`.
-* **OS Memory Pinning & Core Dump Masking**:
-  Enforces `libc::mlock` to disable OS paging to the swapfile, and applies `libc::madvise(..., MADV_DONTDUMP)` on Linux to exclude ciphertext and key pages from crash dumps.
-* **Strict RAII Scoped Access**:
-  Plaintext exists in memory only during `.with_read()` or `.with_write()` closures. Temporary stack buffers implement volatile zeroization on drop to prevent dead-store elimination.
-* **Dynamic Ciphertext Rotation (`.rotate()`)**:
-  Generates fresh split keys, nonces, and AEAD tags, re-encrypting data in-place without altering the underlying secret, blinding differential memory diff scanners (e.g. Cheat Engine).
-* **Multi-Threaded Concurrency (`ConcurrentProtected<T>`)**:
-  Thread-safe `RwLock` container enabling parallel scoped reads and serialized exclusive mutations with full lock-poisoning resilience and race-free emergency purge synchronization.
-* **Type System Representation Invariant Verification**:
-  Safe deserialization with strict validation for types with restricted bit patterns (`bool`, `char`, `NonZero*`), completely preventing invalid representations and undefined behavior.
-* **Zero-Padding Compile-Time Verification**:
-  Procedural macro `#[protected]` statically validates struct memory layout, rejecting structs with padding bytes, references, or raw pointers at compile time.
+MemoryGuard is engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables during rest:
+
+- **At-Rest AEAD Ciphertext**: Sensitive data resides exclusively as ChaCha20-Poly1305 ciphertext authenticated with a 128-bit Poly1305 tag and bound to container registration IDs via Associated Data (AAD).
+- **Transient Scoped Reconstruction**: Plaintext is reconstructed only for the microsecond duration of a closure (`with_read`, `with_secret_view`), followed by volatile zeroization (`zeroize`).
+- **Exclusion from Core Dumps**: `libc::madvise(..., MADV_DONTDUMP)` requests exclusion of ciphertext and keystore pages from core dumps. Verified on real core dumps via `coredumpctl`.
+- **Physical Memory Pinning**: Backing pages are locked into physical RAM via `libc::mlock` to prevent unencrypted disk swapfile persistence.
+- **Process Hardening**: `platform::harden_process()` invokes `prctl(PR_SET_DUMPABLE, 0)`, preventing same-UID non-root processes from opening `/proc/<pid>/mem` (`EACCES`) and suppressing core dumps entirely.
 
 ---
 
-## 3. Platform Compatibility Matrix
+## 3. Dual Keystore Backends: `mmap` vs `memfd_secret`
 
-| Feature | Linux (x86_64 / aarch64) | macOS / BSD (Unix) | Windows |
-| :--- | :---: | :---: | :---: |
-| **ChaCha20-Poly1305 AEAD** | Full Support | Full Support | Full Support |
-| **OS CSPRNG (`getrandom`)** | Full Support | Full Support | Full Support |
-| **Virtual Guard Pages (`mmap`/`mprotect`)** | Full Support | Full Support | Unsupported |
-| **Memory Pinning (`mlock`)** | Full Support (`mlock`) | Full Support (`mlock`) | Supported (`VirtualLock`) |
-| **Core Dump Masking (`MADV_DONTDUMP`)** | Full Support | Unsupported | Unsupported |
-| **Process Hardening (`PR_SET_DUMPABLE`)** | Full Support | Unsupported | Unsupported |
+MemoryGuard provides two keystore backends with distinct OS guarantees:
+
+| Security Vector | Default Backend (`mmap + PROT_NONE`) | Experimental Backend (`memfd_secret(2)`) |
+| :--- | :--- | :--- |
+| **Cargo Feature** | Default (always available) | `--features secretmem` |
+| **OS Requirement** | POSIX `mmap` / `mprotect` (Unix / Linux) | Linux kernel >= 5.14 with syscall 447 |
+| **At-Rest Protection** | Set to `PROT_NONE` via `mprotect` | Unmapped from kernel direct map (`PAGE_OFFSET`) |
+| **`/proc/self/mem` pread at rest** | **Bypassed!** Kernel `FOLL_FORCE` reads key shares (76B). | **BLOCKED!** Fails with `EIO` (errno 5). |
+| **Cross-Process Parent pread** | **Bypassed** under default dumpable; blocked if `DUMPABLE=0`. | **BLOCKED!** Fails with `EIO` (errno 5). |
+| **`process_vm_readv` at rest** | Fails with `EFAULT` (14). | Fails with `res = -1` (`EFAULT`). |
+| **In-Flight Key Readability** | Readable while lifted to `PROT_RW`. | Mapping permanently returns `EIO` to kernel readers. |
+| **Automatic Core Dump Exclusion** | Requires explicit `MADV_DONTDUMP` syscall. | Automatic (`VM_DONTDUMP` flag set by kernel). |
+| **Memory Locking Cost** | Explicit `libc::mlock`. | Automatically charged against `RLIMIT_MEMLOCK`. |
+| **Runtime Fallback** | Baseline fallback. | Falls back to `mmap` if unavailable; `RequireSecretMem` forces failure. |
+
+### Cross-Platform Architecture: Platform Abstraction Layer (PAL)
+
+MemoryGuard enforces its memory protection invariants across platforms through the internal `PlatformMemoryBackend` trait:
+
+| Subsystem Contract | Linux (`linux.rs`) | Apple macOS (`macos.rs`) | Microsoft Windows (`windows.rs`) |
+| :--- | :--- | :--- | :--- |
+| **Memory Allocation** | `libc::mmap(MAP_ANONYMOUS \| MAP_PRIVATE, PROT_NONE)` | `libc::mmap(MAP_ANON \| MAP_PRIVATE, PROT_NONE)` | `VirtualAlloc(MEM_COMMIT \| MEM_RESERVE, PAGE_NOACCESS)` |
+| **Memory Deallocation** | `libc::munmap` | `libc::munmap` | `VirtualFree(..., 0, MEM_RELEASE)` |
+| **No-Access Shielding** | `libc::mprotect(..., PROT_NONE)` | `libc::mprotect(..., PROT_NONE)` | `VirtualProtect(..., PAGE_NOACCESS)` |
+| **Transient Read/Write Lift** | `libc::mprotect(..., PROT_READ \| PROT_WRITE)` | `libc::mprotect(..., PROT_READ \| PROT_WRITE)` | `VirtualProtect(..., PAGE_READWRITE)` |
+| **Physical RAM Pinning** | `libc::mlock` (fails on `RLIMIT_MEMLOCK`) | `libc::mlock` | `VirtualLock` (fails on `ERROR_WORKING_SET_QUOTA`) |
+| **RAM Unpinning** | `libc::munlock` | `libc::munlock` | `VirtualUnlock` |
+| **Core Dump Exclusion** | `libc::madvise(..., MADV_DONTDUMP)` | `libc::madvise(..., MADV_NOCORE)` | Best-effort / handled via process MiniDump callbacks |
+| **Anti-Debugging Detection** | `/proc/self/status` (`TracerPid`) | `sysctl([CTL_KERN, KERN_PROC, KERN_PROC_PID])` (`P_TRACED`) | `IsDebuggerPresent()` & `CheckRemoteDebuggerPresent()` |
+| **Process Hardening** | `prctl(PR_SET_DUMPABLE, 0)` | `ptrace(PT_DENY_ATTACH, 0, 0, 0)` | Best-effort / No-op |
+| **`memfd_secret` Support** | Full support (`SYS_MEMFD_SECRET` = 447) | Unsupported (`Err(UnsupportedPlatform)`) | Unsupported (`Err(UnsupportedPlatform)`) |
 
 ---
 
-## 4. Empirical Performance Benchmarks
+## 4. Final Empirical Benchmarks (Release Mode on Linux x86_64)
 
-*Measured via Criterion 0.8 on Linux 7.2.7-1-cachyos (Release Profile, Native Optimization):*
+*Measured via Criterion 0.8 & micro-benchmarks on Linux 7.2.7-1-cachyos (AMD/Intel x86_64, release profile):*
 
-| Operation | Median Latency | Regression Slope (Mean) | Benchmark Mechanics & Measurement Notes |
-| :--- | :---: | :---: | :--- |
-| **Baseline Normal RAM Read** | `0.92 ns` | `1.29 ns` | Direct raw stack read of 64-bit integer |
-| **Baseline Zeroize RAM Read** | `0.71 ns` | `0.72 ns` | Stack read of field; zeroize-on-drop outside loop |
-| **ChaCha20-Poly1305 Decrypt (64B)** | `0.59 µs` | `0.70 µs` | Pure Rust Poly1305 verification & decrypt |
-| **ChaCha20-Poly1305 Encrypt (64B)** | `0.99 µs` | `1.04 µs` | Pure Rust AEAD authenticated encryption |
-| **mprotect Lift & Reseal Cycle** | `3.69 µs` | `4.16 µs` | Mutex lock + double syscall (`PROT_RW` $\rightarrow$ `PROT_NONE`) |
-| **MemoryGuard Scoped Read** | `25.84 µs` | `29.81 µs` | Lift + Decrypt + Tag Verify + Zeroize + Reseal |
-| **MemoryGuard Container Creation** | `39.02 µs` | `31.97 µs` | Combined creation (mmap + mlock + AEAD) & drop (munmap) |
-| **MemoryGuard Scoped Write** | `49.64 µs` | `54.63 µs` | Decrypt + Mutate + Key derivation + AEAD + Reseal |
-| **MemoryGuard Ciphertext Rotation** | `60.60 µs` | `71.43 µs` | Full dynamic re-keying & authenticated re-encryption |
-
-*Note on Benchmarks*: Prior documentation reported Criterion regression slopes as medians. The table above reports both verified Criterion metrics. Latencies reflect Linux kernel system call overheads for virtual memory permission modifications.
+| Operation | Latency | Underlying Architectural Mechanism & Attribution |
+| :--- | :---: | :--- |
+| **Baseline Normal RAM Read** | `0.92 ns` | Direct raw stack read of 64-bit integer |
+| **Baseline Zeroize RAM Read** | `0.71 ns` | Stack read of field; zeroize-on-drop outside loop |
+| **ChaCha20-Poly1305 Decrypt (64B)** | `0.53 µs` | Pure Rust Poly1305 verification & decrypt |
+| **ChaCha20-Poly1305 Encrypt (64B)** | `1.04 µs` | Pure Rust AEAD authenticated encryption |
+| **Double mprotect Lift & Reseal** | `2.30 µs` | Mutex lock + double syscall (`PROT_RW` $\leftrightarrow$ `PROT_NONE`) |
+| **MemoryGuard Scoped Read (Optimized)** | **`3.66 µs`** | Atomic acquire check + lift + decrypt + tag verify + scrub + reseal |
+| **MemoryGuard Scoped Read (Legacy VFS)** | `41.06 µs` | Legacy path: synchronous `/proc/self/status` VFS reads dominated latency (~82%) |
+| **MemoryGuard Container Creation** | `31.97 µs` | 3-page `mmap` + `mlock` + CSPRNG entropy + AEAD encrypt + registry insert |
+| **MemoryGuard Scoped Write** | `54.63 µs` | Decrypt + mutate + key derivation + AEAD re-encrypt + keystore update + reseal |
+| **MemoryGuard Ciphertext Rotation** | `71.43 µs` | Full dynamic re-keying & authenticated re-encryption |
 
 ---
 
-## 5. Usage Example
+## 5. Verified Test Suite & Tooling Status
+
+- **Native Test Suite**: **68 native tests** passing under default features; **73 native tests** with `--features secretmem`; **70 / 75** respectively when the opt-in `test-hooks` feature is also enabled.
+- **Compile-Fail Doc Tests**: **12 compile-fail doc tests** passing (verifying static compile-time rejection of uninitialized padding bytes, references, raw pointers, and non-POD types).
+- **Total Tests**: **80 tests** (default) / **85 tests** (`secretmem`) / **82 tests** (`test-hooks`) / **87 tests** (`secretmem,test-hooks`), 100% passing across **14 compiled test binaries** (1 lib unit test binary + 1 main binary + 12 integration test binaries).
+- **`test-hooks` Feature**: Instrumentation-only feature required by the two in-flight exposure sampler tests. It intentionally publishes reconstructed key bytes to the test harness and must never be enabled in a production build; default builds contain no such copy.
+- **Miri Dynamic Verification**: Verified on pure-Rust logic (`tests/protected_value_soundness.rs`: 9/9 passing under `-Zmiri-disable-isolation`), confirming zero undefined behavior in representation validation (`bool`, `char`, `NonZero*`) and zero-padding struct layout. Virtual memory FFI syscalls are not supported by Miri.
+- **AddressSanitizer (ASan)**: Executed with `RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu` with exit code 0. ASan confirmed zero memory leaks, use-after-free, or buffer overflows.
+- **Linters & Supply Chain**: Clippy `-D warnings` clean across all targets and features. `cargo deny check` verified: `advisories ok, bans ok, licenses ok, sources ok`.
+
+---
+
+## 6. Usage Guide
 
 ```rust
 use memory_guard::*;
 
+// 1. Statically validated POD struct with zero padding bytes
+#[protected]
+pub struct VaultRecord {
+    pub vault_id: u64,
+    pub balance: f64,
+    pub token: [u8; 16],
+}
+
 fn main() -> Result<(), SecurityError> {
-    // 1. Wrap primitive values
-    let mut balance = 250_000.00f64.protect()?;
+    // Harden process: disables core dumps and prevents non-root same-UID /proc/pid/mem opens
+    platform::harden_process();
 
-    // 2. Scoped Read (plaintext strictly bounded to closure execution)
-    balance.with_read(|val| {
-        println!("Current verified balance: ${:.2}", *val);
+    // 2. Initialize protected container (automatically selects memfd_secret if compiled)
+    let mut vault = VaultRecord::new(
+        1001,
+        500_000.00,
+        *b"AUTH_TOKEN_BYTES",
+    )?;
+
+    println!("Active Keystore Backend: {:?}", vault.backend());
+
+    // 3. Scoped Read using SecretView (mitigates accidental *val copy escape)
+    vault.with_secret_view(|view| {
+        view.inspect(|v| {
+            println!("Vault ID: {}, Balance: ${:.2}", v.vault_id, v.balance);
+        });
     })?;
 
-    // 3. Scoped Mutation (automatically derives fresh keys & re-encrypts)
-    balance.with_write(|val| {
-        *val += 50_000.0;
+    // 4. Scoped Write (automatically re-keys and re-encrypts in RAM)
+    vault.with_write(|v| {
+        v.balance += 25_000.00;
     })?;
 
-    // 4. Dynamic Ciphertext Rotation (blinds differential memory scanners)
-    balance.rotate()?;
-
-    // 5. Multi-Threaded Shared Vault
-    let shared_vault = EnterpriseVault::new(
-        100923,
-        15_000_000.00,
-        *b"MASTER_AUTH_TOK!",
-        0,
-    )?.into_shared();
-
-    shared_vault.with_read(|vault| {
-        println!("Audited Vault Balance: ${:.2}", vault.reserve_balance);
-    })?;
+    // 5. Dynamic Rotation (re-encrypts in-place with fresh keys and nonce)
+    vault.rotate()?;
 
     Ok(())
 }
@@ -140,10 +156,10 @@ fn main() -> Result<(), SecurityError> {
 
 ---
 
-## 6. Security Documentation & Disclosures
+## 7. Recommended Deployment Checklist
 
-- **Critical Security Defect Remediation**: See [docs/CRITICAL_REMEDIATION.md](docs/CRITICAL_REMEDIATION.md) for full root-cause analysis, exact remediations, and Miri/concurrency execution evidence across all remediated defects.
-- **Independent Verification Report**: See [docs/INDEPENDENT_VERIFICATION.md](docs/INDEPENDENT_VERIFICATION.md) for master claim verification matrix, audit methodology, and verified security claims.
-- **Remaining Security Risks**: See [docs/REMAINING_SECURITY_RISKS.md](docs/REMAINING_SECURITY_RISKS.md) for full disclosure of structural limitations, compiler register residue, and watchdog caveats.
-- **Threat Model & Non-Goals**: See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for explicit protection boundaries.
-- **Vulnerability Disclosure Policy**: See [SECURITY.md](SECURITY.md).
+1. **Dedicated Service UID**: Run the process under an isolated service user account. Other user processes on the host cannot open `/proc/<pid>/mem` or call `process_vm_readv` across UID boundaries.
+2. **Process Hardening (`platform::harden_process()`)**: Invoke `harden_process()` immediately at application startup. Sets `PR_SET_DUMPABLE = 0`, preventing same-UID processes and parents from opening `/proc/<pid>/mem` (`EACCES`) and disabling core dumps.
+3. **OS-Level Yama Configuration**: Set `kernel.yama.ptrace_scope >= 2` (or `3` on hardened appliances) to prevent non-admin ptrace attachment.
+4. **Compile with `--features secretmem`**: Enables the `memfd_secret` backend, unmapping keystore pages from the kernel direct map and blinding `/proc/<pid>/mem` readers.
+5. **Scoped Access Discipline**: Use `with_secret_view` rather than `with_read` to avoid accidental `*val` stack copying. Keep closures minimal.

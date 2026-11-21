@@ -1,9 +1,9 @@
-   Compiling compiler_builtins v0.1.160 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins)
-   Compiling core v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core)
+   Compiling compiler_builtins v0.1.160 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins)
+   Compiling core v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core)
    Compiling libc v0.2.191
    Compiling object v0.39.1
-   Compiling std v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std)
-   Compiling test v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/test)
+   Compiling std v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std)
+   Compiling test v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/test)
    Compiling proc-macro2 v1.0.107
    Compiling quote v1.0.47
    Compiling unicode-ident v1.0.27
@@ -14,26 +14,26 @@
    Compiling zerocopy v0.8.63
    Compiling crossbeam-epoch v0.9.21
    Compiling zerocopy-derive v0.8.63
-   Compiling rustc-std-workspace-core v1.99.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/rustc-std-workspace-core)
-   Compiling alloc v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc)
-   Compiling rustc-std-workspace-alloc v1.99.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/rustc-std-workspace-alloc)
-   Compiling unwind v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/unwind)
+   Compiling rustc-std-workspace-core v1.99.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/rustc-std-workspace-core)
+   Compiling alloc v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc)
+   Compiling rustc-std-workspace-alloc v1.99.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/rustc-std-workspace-alloc)
+   Compiling unwind v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/unwind)
    Compiling gimli v0.34.0
    Compiling memchr v2.8.3
    Compiling adler2 v2.0.1
    Compiling miniz_oxide v0.9.1
    Compiling addr2line v0.27.1
-   Compiling panic_unwind v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/panic_unwind)
-   Compiling std_detect v0.1.5 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std_detect)
+   Compiling panic_unwind v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/panic_unwind)
+   Compiling std_detect v0.1.5 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std_detect)
    Compiling hashbrown v0.17.1
-   Compiling panic_abort v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/panic_abort)
+   Compiling panic_abort v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/panic_abort)
    Compiling cfg-if v1.0.4
    Compiling rustc-demangle v0.1.28
    Compiling rustc-literal-escaper v0.0.8
    Compiling syn v3.0.10
-   Compiling rustc-std-workspace-std v1.99.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/rustc-std-workspace-std)
+   Compiling rustc-std-workspace-std v1.99.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/rustc-std-workspace-std)
    Compiling getopts v0.2.24
-   Compiling proc_macro v0.0.0 (/home/adel/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/proc_macro)
+   Compiling proc_macro v0.0.0 (~/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/proc_macro)
    Compiling cfg-if v1.0.5
    Compiling typenum v1.20.1
    Compiling hybrid-array v0.4.15
@@ -80,9 +80,9 @@
    Compiling subtle v2.6.1
    Compiling same-file v1.0.6
    Compiling cast v0.3.0
-   Compiling memory_guard_macros v0.1.0 (/home/adel/Desktop/Alpha secure/memory_guard_macros)
+   Compiling memory_guard_macros v0.1.0 (./memory_guard_macros)
    Compiling criterion-plot v0.8.2
-   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+   Compiling memory_guard v0.1.0 (.)
    Compiling walkdir v2.5.0
    Compiling rayon v1.12.0
    Compiling clap v4.6.7

@@ -6,11 +6,19 @@ Runs the memory-security-auditor detection engine against 16 isolated fixtures
 to compute verified Precision, Recall, Specificity, and F1 metrics.
 """
 
+import os
 import sys
 from pathlib import Path
 
-# Add skill script directory to Python path
-sys.path.insert(0, "/home/adel/.claude/skills/memory-security-auditor/scripts")
+# Add the memory-security-auditor skill scripts directory to Python path.
+# Override with MEMORY_SECURITY_AUDITOR_SCRIPTS if the skill lives elsewhere.
+SKILL_SCRIPTS = Path(
+    os.environ.get(
+        "MEMORY_SECURITY_AUDITOR_SCRIPTS",
+        str(Path.home() / ".claude/skills/memory-security-auditor/scripts"),
+    )
+)
+sys.path.insert(0, str(SKILL_SCRIPTS))
 from audit_runner import MemorySecurityAuditor
 
 FIXTURES_DIR = Path("security-audit/fixtures").resolve()

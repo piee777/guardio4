@@ -1,5 +1,5 @@
-   Compiling memory_guard_macros v0.1.0 (/home/adel/Desktop/Alpha secure/memory_guard_macros)
-   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+   Compiling memory_guard_macros v0.1.0 (./memory_guard_macros)
+   Compiling memory_guard v0.1.0 (.)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 21.84s
      Running tests/protected_value_soundness.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/memory_guard/e7071455c9d374b3/out/protected_value_soundness-e7071455c9d374b3)
 

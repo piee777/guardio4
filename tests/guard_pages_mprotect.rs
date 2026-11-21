@@ -23,12 +23,14 @@ fn test_shielded_key_store_page_alignment_and_guard_bounds() {
         "Payload pointer is not page-aligned"
     );
 
-    // Verify layout: Payload page is exactly 1 page above base page (lower guard)
-    assert_eq!(
-        payload_addr - base_addr,
-        page_size,
-        "Payload page is not adjacent to lower guard page"
-    );
+    // Verify layout: For MmapProtNone, Payload page is exactly 1 page above base page (lower guard)
+    if store.backend() == KeyStoreBackend::MmapProtNone {
+        assert_eq!(
+            payload_addr - base_addr,
+            page_size,
+            "Payload page is not adjacent to lower guard page"
+        );
+    }
 
     // Verify reading key shares through RAII lifter
     {

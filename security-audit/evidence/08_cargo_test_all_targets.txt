@@ -1,4 +1,4 @@
-   Compiling memory_guard v0.1.0 (/home/adel/Desktop/Alpha secure)
+   Compiling memory_guard v0.1.0 (.)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 42.16s
      Running unittests src/lib.rs (target/debug/deps/memory_guard-e57a069659982958)
 

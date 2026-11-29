@@ -13,7 +13,7 @@ The explicit, defensible security goal of **guardio4** is:
 
 > *"Minimize plaintext exposure windows and reduce the attack surface associated with sensitive runtime memory in process address spaces."*
 
-guardio4 does **not** and cannot claim that secrets never exist in plaintext in RAM. Plaintext must necessarily be reconstructed in transient stack buffers to perform authorized computations. guardio4 ensures that resting secrets exist only as **ChaCha20-Poly1305 AEAD ciphertext**, key shares are locked in **`PROT_NONE` virtual memory guard pages**, and plaintext exposure is strictly bounded to the lexical scope of an executed closure, followed by volatile zeroization.
+guardio4 does **not** and cannot claim that secrets never exist in plaintext in RAM. Plaintext must necessarily be reconstructed in transient stack buffers to perform authorized computations. guardio4 ensures that resting secrets exist only as **ChaCha20-Poly1305 AEAD ciphertext** (in an `mlock`-pinned heap buffer) and that plaintext exposure is strictly bounded to the lexical scope of an executed closure, followed by volatile zeroization. Key shares are shielded by one of two backends: the default `mmap + PROT_NONE` guard pages, or (with `--features secretmem` on Linux >= 5.14) a `memfd_secret` mapping removed from the kernel direct map.
 
 guardio4 provides **OS-enforced runtime memory protection** via standard operating system virtual memory primitives (`mmap`, `mprotect`, `mlock`). It is **not** a hardware enclave (such as Intel SGX, AMD SEV, or ARM TrustZone) and does not provide hardware attestation against a compromised kernel.
 
@@ -68,14 +68,20 @@ The following threats are **outside the security boundary** of userspace memory 
 ```
 [Generation]
 OS CSPRNG (getrandom) -> Generate 256-bit Key K
-Split: Share A (Random) ^ Share B = K
-Nonce: 96-bit Cryptographically Secure Random OS Entropy (getrandom)
+Split: Share A (32 B, Random) ^ Share B (32 B) = K
+Nonce: 96-bit / 12 B Cryptographically Secure Random OS Entropy (getrandom)
+Keystore payload: 32 B + 32 B + 12 B = 76 B total
   │
   ▼
 [Resting State]
-Backing RAM: ChaCha20-Poly1305 Ciphertext (mlock pinned, MADV_DONTDUMP on Linux)
-Payload Page: PROT_NONE (OS kernel page tables block all read/write/exec)
-Key Shares: Share A, Share B, Nonce stored in dark page bounded by guard pages
+Backing RAM: ChaCha20-Poly1305 Ciphertext (mlock-pinned Box<[u8]> heap buffer,
+             MADV_DONTDUMP requested on Linux)
+Key Store (default backend): mmap payload page set to PROT_NONE, bounded by
+             permanent PROT_NONE lower/upper guard pages
+Key Store (--features secretmem, Linux >= 5.14): memfd_secret mapping removed
+             from kernel direct map; kernel readers receive EIO. Falls back to
+             the mmap backend unless LockPolicy::RequireSecretMem is used.
+Key Shares: Share A, Share B, Nonce (76 B total) stored in the shielded key store
   │
   ▼
 [Transient Scoped Access]

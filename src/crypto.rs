@@ -111,7 +111,7 @@ impl AeadEngine {
     /// Authenticates and decrypts ciphertext in-place, verifying the Poly1305 authentication tag.
     ///
     /// If the ciphertext, tag, or associated data has been tampered with or corrupted,
-    /// this returns `SecurityError::AuthenticationFailure` and guarantees no plaintext is exposed.
+    /// this returns `SecurityError::AuthenticationFailure` without writing any plaintext to `buffer`.
     pub fn decrypt_in_place(
         key: &ReconstructedKey,
         nonce_bytes: &[u8; NONCE_SIZE],

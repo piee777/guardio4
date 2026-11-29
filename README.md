@@ -1,6 +1,6 @@
 # guardio4 🛡️
 
-**Runtime Memory Protection & Obfuscation Research Prototype in Rust**
+**Runtime Memory Protection & Obfuscation Library in Rust**
 
 > **Status — v1.5.0 public release.** guardio4 is a defense-in-depth memory-obfuscation library published for public use and evaluation. It is **not a certified security boundary** and does not provide hardware-enclave attestation or kernel-level isolation. Review the threat-model limits below before adopting it.
 
@@ -34,11 +34,13 @@ Before considering guardio4, understand what userspace runtime memory protection
 
 guardio4 is engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables during rest:
 
-- **At-Rest AEAD Ciphertext**: Sensitive data resides exclusively as ChaCha20-Poly1305 ciphertext authenticated with a 128-bit Poly1305 tag and bound to container registration IDs via Associated Data (AAD).
+- **At-Rest AEAD Ciphertext**: Sensitive data resides at rest as ChaCha20-Poly1305 ciphertext (in an `mlock`-pinned heap buffer), authenticated with a 128-bit Poly1305 tag and bound to container registration IDs via Associated Data (AAD). Transient plaintext still exists during scoped access, as described above.
 - **Transient Scoped Reconstruction**: Plaintext is reconstructed only for the microsecond duration of a closure (`with_read`, `with_secret_view`), followed by volatile zeroization (`zeroize`).
 - **Exclusion from Core Dumps**: `libc::madvise(..., MADV_DONTDUMP)` requests exclusion of ciphertext and keystore pages from core dumps. Verified on real core dumps via `coredumpctl`.
 - **Physical Memory Pinning**: Backing pages are locked into physical RAM via `libc::mlock` to prevent unencrypted disk swapfile persistence.
 - **Process Hardening**: `platform::harden_process()` invokes `prctl(PR_SET_DUMPABLE, 0)`, preventing same-UID non-root processes from opening `/proc/<pid>/mem` (`EACCES`) and suppressing core dumps entirely.
+
+**Caveat on XOR key shares**: The two 32 B shares are a 2-out-of-2 XOR *obfuscation* of the 256-bit key, split from OS CSPRNG entropy. This is **not** a threshold secret-sharing scheme with redundancy: reconstructing the key requires both shares, and an attacker who reads both shares (e.g. via `/proc/<pid>/mem` under the default backend) recovers the full key. The shares are protected by OS page protections, not by information-theoretic secret sharing.
 
 ---
 
@@ -51,13 +53,17 @@ guardio4 provides two keystore backends with distinct OS guarantees:
 | **Cargo Feature** | Default (always available) | `--features secretmem` |
 | **OS Requirement** | POSIX `mmap` / `mprotect` (Unix / Linux) | Linux kernel >= 5.14 with syscall 447 |
 | **At-Rest Protection** | Set to `PROT_NONE` via `mprotect` | Unmapped from kernel direct map (`PAGE_OFFSET`) |
-| **`/proc/self/mem` pread at rest** | **Bypassed!** Kernel `FOLL_FORCE` reads key shares (76B). | **BLOCKED!** Fails with `EIO` (errno 5). |
+| **`/proc/self/mem` pread at rest** | **Bypassed!** Kernel `FOLL_FORCE` reads the 76 B keystore payload (two 32 B shares + 12 B nonce). | **BLOCKED!** Fails with `EIO` (errno 5). |
 | **Cross-Process Parent pread** | **Bypassed** under default dumpable; blocked if `DUMPABLE=0`. | **BLOCKED!** Fails with `EIO` (errno 5). |
 | **`process_vm_readv` at rest** | Fails with `EFAULT` (14). | Fails with `res = -1` (`EFAULT`). |
 | **In-Flight Key Readability** | Readable while lifted to `PROT_RW`. | Mapping permanently returns `EIO` to kernel readers. |
 | **Automatic Core Dump Exclusion** | Requires explicit `MADV_DONTDUMP` syscall. | Automatic (`VM_DONTDUMP` flag set by kernel). |
 | **Memory Locking Cost** | Explicit `libc::mlock`. | Automatically charged against `RLIMIT_MEMLOCK`. |
 | **Runtime Fallback** | Baseline fallback. | Falls back to `mmap` if unavailable; `RequireSecretMem` forces failure. |
+
+The keystore payload is **76 B total**: Share A = 32 B, Share B = 32 B, and nonce = 12 B. The nonce is **96 bits (12 bytes)** — not 96 bytes. These values come from `KEY_SIZE`, `NONCE_SIZE`, and `ShieldedKeyStore::PAYLOAD_DATA_LEN` in `src/crypto.rs` and `src/keystore.rs`.
+
+**`secretmem` feature caveats**: `memfd_secret(2)` requires Linux >= 5.14; on kernels before 6.5 it was disabled by default and required the `secretmem.enable=y` boot parameter (see `memfd_secret(2)`; this repo does not set that parameter). When the syscall is unavailable at runtime, the default backend selection falls back to `mmap + PROT_NONE` with a warning; `LockPolicy::RequireSecretMem` makes container creation fail instead of falling back. `memfd_secret` is Linux/x86_64-only; Windows and macOS always use the MMU-guard backend.
 
 ### Cross-Platform Architecture: Platform Abstraction Layer (PAL)
 
@@ -80,7 +86,7 @@ guardio4 enforces its memory protection invariants across platforms through the 
 
 ## 4. Final Empirical Benchmarks (Release Mode on Linux x86_64)
 
-*Measured via Criterion 0.8 & micro-benchmarks on Linux 7.2.7-1-cachyos (AMD/Intel x86_64, release profile):*
+*Measured via Criterion 0.8 & micro-benchmarks on Linux 7.2.7-1-cachyos (`<CPU model, cores, RAM>` not recorded in this repository, release profile). Reproduce with `cargo bench --bench guardio4_benchmarks`; numbers are host-dependent.*
 
 | Operation | Latency | Underlying Architectural Mechanism & Attribution |
 | :--- | :---: | :--- |

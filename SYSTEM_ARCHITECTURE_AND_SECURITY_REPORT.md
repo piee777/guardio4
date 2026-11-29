@@ -16,7 +16,7 @@
 
 ### Version 1.5.0 (Optimization, In-Flight Sampler & Automatic Backend Fallback)
 - **Task 1 (Profiling Arithmetic & VFS Root Cause)**: Corrected the float formatting formula in `test_profile_with_read_latency_breakdown`. Measured total `with_read` latency independently in release mode. Verified that `/proc/self/status` was previously read twice per `read()`, costing ~16.83 µs per read (33.67 µs combined). Reconciled component percentages so they sum to 100% within 0.1 µs tolerance.
-- **Task 2 (Exact Per-Binary Test Accounting)**: Generated an exact per-binary test count table via `cargo test --all -- --list`. Reconciled the difference between default features (69 native + 12 doc = 81 total) and `--features secretmem` (74 native + 12 doc = 86 total), attributing the exact 5-test difference to `mod secretmem_experiments`. Explicitly clarified the 14 compiled test binaries (1 lib unit test binary + 1 main binary + 12 integration test binaries).
+- **Task 2 (Exact Per-Binary Test Accounting)**: Generated an exact per-binary test count table via `cargo test --all-targets -- --list`. Reconciled the difference between default features (67 native + 12 doc = 79 total) and `--features secretmem` (72 native + 12 doc = 84 total), attributing the exact 5-test difference to `mod secretmem_experiments`. Explicitly clarified the 14 compiled test binaries (1 lib unit test binary + 1 main binary + 12 integration test binaries).
 - **Task 3 (Scoped memfd_secret Claims)**: Clarified that `memfd_secret` blocks the tested vectors for keystore pages *at rest*. Specified that the in-flight execution window (plaintext on stack/registers), in-process code, and heap ciphertext pages remain unshielded by `memfd_secret`. Documented the accurate kernel mechanism (`VM_DONTDUMP` and removal from direct map `PAGE_OFFSET` causing `get_user_pages` to fail with `EIO`).
 - **Task 4 (Operational Cost Labels)**: Applied explicit tags (`[MEASURED]` vs `[FROM KERNEL DOCS / DISTRO DOCS, NOT TESTED HERE]`) to all operational claims. Measured host `ulimit -l` (8192 KB) and verified that exceeding memory limits upon page faulting raises `SIGBUS`. Documented that CachyOS enabling `memfd_secret` by default is observed on this host kernel (`7.2.7-1-cachyos`).
 - **Task 5 (Yama Scope Labeling)**: Labeled Yama measurement as `[MEASURED for scope 1 only (sibling same-UID open of /proc/<pid>/mem failed with EACCES); scopes 2 and 3 NOT TESTED HERE]`, recording `kernel.yama.ptrace_scope = 1`.
@@ -100,22 +100,22 @@ Tests were counted directly from cargo test harnesses (`cargo test --all -- --li
 
 | Test Binary | Target Path / Binary Name | Default Features Test Count | `--features secretmem` Test Count | Difference Explanation |
 | :--- | :--- | :---: | :---: | :--- |
-| **Lib Unit Tests** | `src/lib.rs` (`guardio4`) | 7 | 7 | Unchanged |
+| **Lib Unit Tests** | `src/lib.rs` (`guardio4`) | 9 | 9 | Unchanged |
 | **Main Binary** | `src/main.rs` (`guardio4`) | 0 | 0 | Binary target has no unit tests |
-| **Adversarial Tests** | `tests/adversarial_break_tests.rs` | 12 | 17 | **+5 tests** in `mod secretmem_experiments` testing `memfd_secret` vectors |
+| **Adversarial Tests** | `tests/adversarial_break_tests.rs` | 10 | 15 | **+5 tests** in `mod secretmem_experiments` testing `memfd_secret` vectors |
 | **Ciphertext Entropy** | `tests/ciphertext_entropy.rs` | 3 | 3 | Unchanged |
-| **Concurrency Audit PoCs**| `tests/concurrency_audit_pocs.rs` | 7 | 7 | Unchanged |
+| **Concurrency Audit PoCs**| `tests/concurrency_audit_pocs.rs` | 5 | 5 | Unchanged |
 | **Concurrency Model** | `tests/concurrency_model.rs` | 2 | 2 | Unchanged |
 | **Concurrency Stress** | `tests/concurrency_stress.rs` | 6 | 6 | Unchanged |
 | **Container Registry** | `tests/container_registry.rs` | 2 | 2 | Unchanged |
 | **Cryptographic Security**| `tests/cryptographic_security.rs` | 8 | 8 | Unchanged |
 | **Fuzz & Invariants** | `tests/fuzz_and_invariants.rs` | 4 | 4 | Unchanged |
-| **Guard Pages mprotect** | `tests/guard_pages_mprotect.rs` | 4 | 4 | Unchanged |
+| **Guard Pages mprotect** | `tests/guard_pages_mprotect.rs` | 3 | 3 | Unchanged |
 | **Panic Resilience** | `tests/panic_resilience.rs` | 5 | 5 | Unchanged |
 | **ProtectedValue Soundness**| `tests/protected_value_soundness.rs`| 9 | 9 | Unchanged |
 | **Registry Poisoning PoC** | `tests/registry_poisoning_poc.rs` | 1 | 1 | Unchanged |
 | **Doc-Tests** | `Doc-tests guardio4` | 12 | 12 | 12 compile-fail doc tests (macro safety) |
-| **TOTALS** | **14 Compiled Test Binaries + Doc Tests** | **80 tests** (68 native + 12 doc) | **85 tests** (73 native + 12 doc) | **+5 tests in `secretmem_experiments`; +2 sampler tests with `test-hooks` (82/87 total)** |
+| **TOTALS** | **14 Compiled Test Binaries + Doc Tests** | **79 tests** (67 native + 12 doc) | **84 tests** (72 native + 12 doc) | **+5 tests in `secretmem_experiments`; +4 sampler tests with `test-hooks` (83/88 total)** |
 
 ---
 
@@ -144,7 +144,7 @@ Measured via `test_adversarial_in_flight_window_sampler` on Linux 7.2.7-1-cachyo
 
 ### Analysis of Sampler Results
 1. **Control Test Validation (`test_adversarial_in_flight_window_sampler_control_test`)**:
-   - When the closure intentionally sleeps for 10ms, the sampler hit rate on plaintext was measured at **99.66% (69,984 hits / 70,220 samples)**. This confirms that address targeting and `/proc/<pid>/mem` sampling logic works accurately.
+   - When the closure intentionally sleeps for 10ms, the sampler hit rate on plaintext was measured at **99.66% (69,984 hits / 70,220 samples)**. Supports that address targeting and `/proc/<pid>/mem` sampling works as intended for this test.
 2. **Keystore Sampling Reality**:
    - For `memfd_secret`, keystore hits are strictly **0 (0.00%)** across all runs because `/proc/<victim>/mem` pread returns `EIO` every time.
    - For `mmap+PROT_NONE`, cross-process `pread` targeting the keystore page succeeds **100.00%** of the time because kernel `FOLL_FORCE` bypasses `PROT_NONE` when ptrace access is permitted (`PR_SET_DUMPABLE=1`).
@@ -189,7 +189,7 @@ Measured via `test_profile_with_read_latency_breakdown` in release mode on Linux
 
 ## 6. Final Empirical Benchmarks (Release Mode on Linux x86_64)
 
-*Measured via Criterion 0.8 & micro-benchmarks on Linux 7.2.7-1-cachyos (AMD/Intel x86_64, release profile):*
+*Measured via Criterion 0.8 & micro-benchmarks on Linux 7.2.7-1-cachyos (`<CPU model, cores, RAM, kernel>` — hardware details not recorded in this repository, release profile). Reproduce with `cargo bench --bench guardio4_benchmarks`; micro-benchmark numbers are host-dependent.*
 
 | Operation | Latency | Underlying Architectural Mechanism & Attribution |
 | :--- | :---: | :--- |
@@ -230,7 +230,7 @@ let strict_container = secret.protect_with_policy(LockPolicy::RequireSecretMem)?
 ## 8. Operational Costs & Limitations of `memfd_secret` (Task 4)
 
 1. **Linux Kernel Dependency `[FROM KERNEL DOCS, NOT TESTED HERE]`**: Requires Linux >= 5.14. Unavailable on macOS, Windows, or BSD.
-2. **Boot Parameter Requirement `[FROM DISTRO DOCS, NOT TESTED HERE]`**: Upstream Debian and Ubuntu disable `memfd_secret` by default unless booted with `secretmem.enable=1`.
+2. **Boot Parameter Requirement `[FROM KERNEL MAN PAGE, NOT TESTED HERE]`**: Before Linux 6.5, `memfd_secret()` was disabled by default and required the `secretmem.enable=y` boot parameter (`secretmem_enable=1` is the spelling cited in the current `ENOSYS` documentation). See `memfd_secret(2)`.
 3. **Host Availability `[MEASURED on this host (kernel 7.2.7-1-cachyos)]`**: `memfd_secret` syscall 447 succeeded out-of-the-box without custom boot parameters.
 4. **`RLIMIT_MEMLOCK` Consumption `[MEASURED on this host]`**:
    - `ulimit -l` reports `8192` KB (8 MB locked memory limit per user process).
@@ -281,10 +281,10 @@ Storing master keys in the Linux kernel keyring (`add_key(2)` / `keyctl(2)`) pro
 
 | Security Claim | Before Hardening (v1.1.0) | After Hardening (v1.5.0) | Evidence & Command |
 | :--- | :--- | :--- | :--- |
-| **Test Suite Count** | "58 native + 12 compile-fail = 69/69" (inconsistent arithmetic) | **68 native + 12 doc = 80 tests** (85 with `--features secretmem`; 82/87 with `test-hooks`) across 14 compiled test binaries (100% passing) | `cargo test --all-targets` (68 passed) + `cargo test --doc` (12 passed) |
+| **Test Suite Count** | "58 native + 12 compile-fail = 69/69" (inconsistent arithmetic) | **67 native + 12 doc = 79 tests** (84 with `--features secretmem`; 83/88 with `test-hooks`) across 14 compiled test binaries (100% passing) | `cargo test --all-targets` (67 passed) + `cargo test --doc` (12 passed) |
 | **Miri Verification Scope** | "Miri-verified" (implied full crate) | **Pure-Rust logic only** (`protected_value_soundness.rs`). Virtual memory FFI rejected under Miri due to unsupported `PROT_NONE` syscalls. | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --test protected_value_soundness` (9 passed). `tests/guard_pages_mprotect.rs` rejected with `unsupported operation: PROT_NONE`. |
 | **AddressSanitizer (ASan)** | Unspecified invocation claim | **Reproduced with exact command & toolchain** | `RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --test protected_value_soundness` (exit code 0). |
-| **Software Classification** | "High-Assurance Runtime Protection" | **"Research Prototype (NOT Production-Ready)"** | Standardized across all documentation and source files. |
+| **Software Classification** | "High-Assurance Runtime Protection" | **"Research Prototype (NOT Production-Ready)"** | Historical classification in this report; see the README status notice for current v1.5.0 positioning. |
 | **Performance Attribution** | "Over 85% of latency is kernel transitions" | **Refuted: Double mprotect is ~2.30 µs. VFS status reads took ~33.49 µs. Optimized total with_read latency is 3.66 µs** | `cargo test --release --test adversarial_break_tests test_profile_with_read_latency_breakdown -- --nocapture` |
 | **`/proc/<pid>/mem` at Rest** | "Resistant at rest via PROT_NONE" | **Default backend bypassed via FOLL_FORCE! Blocked cross-process by PR_SET_DUMPABLE=0, and blocked by memfd_secret backend (returns EIO).** | `tests/adversarial_break_tests.rs`: `test_adversarial_proc_mem_same_process_bypasses_prot_none_at_rest` and `test_secretmem_vector_1_proc_self_mem_fails_eio`. |
 | **Core Dump Secret Exposure** | Claimed absent via `MADV_DONTDUMP` (unverified syscall check) | **Verified against real core dump file!** `MADV_DONTDUMP` pages excluded (`dontdump_in_core = false`), while normal pages are dumped. `PR_SET_DUMPABLE=0` disables core generation. | `cargo test --test adversarial_break_tests test_adversarial_madv_dontdump_real_core_dump_behavior` |

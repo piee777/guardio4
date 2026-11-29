@@ -15,10 +15,12 @@ use crate::registry::{
 use crate::traits::ProtectedValue;
 use crate::watchdog::AntiDebug;
 
+#[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub static TEST_READ_INTERLEAVING_BARRIER: RwLock<Option<Arc<std::sync::Barrier>>> =
     RwLock::new(None);
 
+#[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn set_test_read_interleaving_barrier(barrier: Option<Arc<std::sync::Barrier>>) {
     if let Ok(mut lock) = TEST_READ_INTERLEAVING_BARRIER.write() {
@@ -26,10 +28,12 @@ pub fn set_test_read_interleaving_barrier(barrier: Option<Arc<std::sync::Barrier
     }
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub static TEST_POST_CHECK_HANDOFF_BARRIER: RwLock<Option<Arc<std::sync::Barrier>>> =
     RwLock::new(None);
 
+#[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn set_test_post_check_handoff_barrier(barrier: Option<Arc<std::sync::Barrier>>) {
     if let Ok(mut lock) = TEST_POST_CHECK_HANDOFF_BARRIER.write() {
@@ -234,6 +238,7 @@ impl<T: ProtectedValue> ProtectedMemory<T> {
             }
         }
 
+        #[cfg(any(test, feature = "test-hooks"))]
         if let Ok(guard) = TEST_READ_INTERLEAVING_BARRIER.read()
             && let Some(barrier) = guard.as_ref()
         {
@@ -277,6 +282,7 @@ impl<T: ProtectedValue> ProtectedMemory<T> {
         }
 
         // Post-check handoff barrier (Priority 1 TOCTOU verification)
+        #[cfg(any(test, feature = "test-hooks"))]
         if let Ok(guard) = TEST_POST_CHECK_HANDOFF_BARRIER.read()
             && let Some(barrier) = guard.as_ref()
         {

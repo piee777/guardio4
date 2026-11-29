@@ -5,6 +5,8 @@
 
 #![cfg(target_os = "linux")]
 
+#[allow(unused_imports)]
+use memory_guard::_internal::{container, crypto, keystore, platform, watchdog};
 use memory_guard::*;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -152,7 +154,7 @@ struct ForceMmapGuard;
 impl ForceMmapGuard {
     fn new() -> Self {
         #[cfg(feature = "secretmem")]
-        memory_guard::keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
+        keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
             .store(true, std::sync::atomic::Ordering::SeqCst);
         Self
     }
@@ -160,7 +162,7 @@ impl ForceMmapGuard {
 impl Drop for ForceMmapGuard {
     fn drop(&mut self) {
         #[cfg(feature = "secretmem")]
-        memory_guard::keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
+        keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
             .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -1196,7 +1198,7 @@ fn run_in_flight_sampler(
 
         if force_mmap {
             #[cfg(feature = "secretmem")]
-            memory_guard::keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
+            keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }
 
@@ -1245,7 +1247,7 @@ fn run_in_flight_sampler(
 
         if force_mmap {
             #[cfg(feature = "secretmem")]
-            memory_guard::keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
+            keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
                 .store(false, std::sync::atomic::Ordering::SeqCst);
         }
 
@@ -1476,7 +1478,7 @@ fn test_task10b_backend_selection_and_fallback_and_require_policy() {
         assert_eq!(c_req.backend(), KeyStoreBackend::SecretMem);
 
         // When simulated unavailable: RequireSecretMem MUST FAIL!
-        memory_guard::keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
+        keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let c_fail = secret.protect_with_policy(LockPolicy::RequireSecretMem);
         assert!(
@@ -1490,7 +1492,7 @@ fn test_task10b_backend_selection_and_fallback_and_require_policy() {
             .expect("fallback failed");
         assert_eq!(c_fallback.backend(), KeyStoreBackend::MmapProtNone);
 
-        memory_guard::keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
+        keystore::TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE
             .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 

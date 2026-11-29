@@ -1,13 +1,35 @@
 extern crate self as memory_guard;
 
-pub mod container;
-pub mod crypto;
+pub(crate) mod container;
+pub(crate) mod crypto;
 pub mod error;
-pub mod keystore;
-pub mod platform;
-pub mod registry;
+pub(crate) mod keystore;
+pub(crate) mod platform;
+pub(crate) mod registry;
 pub mod traits;
-pub mod watchdog;
+pub(crate) mod watchdog;
+
+#[doc(hidden)]
+pub mod _internal {
+    pub mod container {
+        pub use crate::container::*;
+    }
+    pub mod crypto {
+        pub use crate::crypto::*;
+    }
+    pub mod keystore {
+        pub use crate::keystore::*;
+    }
+    pub mod platform {
+        pub use crate::platform::*;
+    }
+    pub mod registry {
+        pub use crate::registry::*;
+    }
+    pub mod watchdog {
+        pub use crate::watchdog::*;
+    }
+}
 
 use std::sync::Arc;
 
@@ -21,7 +43,7 @@ pub use error::SecurityError;
 pub use keystore::SecretMemKeyStore;
 pub use keystore::{KeyStoreBackend, KeyStoreGuard, ShieldedKeyStore};
 pub use platform::{
-    LockPolicy, PlatformMemoryBackend, get_system_page_size, harden_process, is_dontdump_supported,
+    LockPolicy, get_system_page_size, harden_process, is_dontdump_supported,
     is_guard_pages_supported, is_memlock_supported,
 };
 pub use registry::{get_active_container_count, purge_all_active_containers};
@@ -269,5 +291,46 @@ mod tests {
             .expect("Write failed");
         let res = token.with_read(|t| *t).expect("Read failed");
         assert_eq!(res, 0x9988_7766);
+    }
+
+    #[test]
+    fn test_readme_usage_guide_workflow() {
+        #[protected]
+        pub struct VaultRecord {
+            pub vault_id: u64,
+            pub balance: f64,
+            pub token: [u8; 16],
+        }
+
+        harden_process();
+
+        let mut vault = VaultRecord::new(1001, 500_000.00, *b"AUTH_TOKEN_BYTES")
+            .expect("VaultRecord::new failed");
+
+        let backend = vault.backend();
+        assert!(backend == KeyStoreBackend::MmapProtNone || backend == KeyStoreBackend::SecretMem);
+
+        vault
+            .with_secret_view(|view| {
+                view.inspect(|v| {
+                    assert_eq!(v.vault_id, 1001);
+                    assert_eq!(v.balance, 500_000.00);
+                });
+            })
+            .expect("with_secret_view failed");
+
+        vault
+            .with_write(|v| {
+                v.balance += 25_000.00;
+            })
+            .expect("with_write failed");
+
+        vault.rotate().expect("rotate failed");
+
+        vault
+            .with_read(|v| {
+                assert_eq!(v.balance, 525_000.00);
+            })
+            .expect("with_read failed");
     }
 }

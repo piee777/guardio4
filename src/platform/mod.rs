@@ -21,7 +21,7 @@ pub mod fallback;
 pub use fallback::FallbackPlatform as CurrentPlatform;
 
 /// Strict Platform Abstraction Layer (PAL) memory and security backend contract.
-pub trait PlatformMemoryBackend {
+pub(crate) trait PlatformMemoryBackend {
     /// Allocates an anonymous virtual memory region where all pages default to no access.
     fn allocate_guarded_pages(size: usize) -> Result<*mut u8, SecurityError>;
 
@@ -106,17 +106,20 @@ pub fn is_debugger_attached() -> bool {
 }
 
 /// Allocates an anonymous virtual memory region where all pages default to no access (`PROT_NONE` / `PAGE_NOACCESS`).
-pub fn allocate_guarded_pages(total_len: usize) -> Result<*mut u8, SecurityError> {
+pub(crate) fn allocate_guarded_pages(total_len: usize) -> Result<*mut u8, SecurityError> {
     CurrentPlatform::allocate_guarded_pages(total_len)
 }
 
 /// Releases a virtual memory region previously allocated via `allocate_guarded_pages`.
-pub fn deallocate_guarded_pages(ptr: *mut u8, total_len: usize) -> Result<(), SecurityError> {
+pub(crate) fn deallocate_guarded_pages(
+    ptr: *mut u8,
+    total_len: usize,
+) -> Result<(), SecurityError> {
     CurrentPlatform::free_guarded_pages(ptr, total_len)
 }
 
 /// Changes the protection flags of a virtual memory page range.
-pub fn set_page_protection(
+pub(crate) fn set_page_protection(
     ptr: *mut u8,
     len: usize,
     prot: PageProtection,
@@ -150,7 +153,7 @@ pub fn set_page_protection(
 }
 
 /// Pins a memory region in physical RAM and masks it from OS crash/core dumps.
-pub fn lock_and_mask_memory(
+pub(crate) fn lock_and_mask_memory(
     ptr: *const u8,
     len: usize,
     policy: LockPolicy,
@@ -209,7 +212,7 @@ pub fn lock_and_mask_memory(
 }
 
 /// Unlocks a previously locked memory region.
-pub fn unlock_memory(ptr: *const u8, len: usize) {
+pub(crate) fn unlock_memory(ptr: *const u8, len: usize) {
     if len == 0 || ptr.is_null() {
         return;
     }
@@ -230,4 +233,38 @@ pub fn unlock_memory(ptr: *const u8, len: usize) {
 /// Hardens the current process at the OS kernel scheduler level.
 pub fn harden_process() {
     CurrentPlatform::harden_process();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_platform_memory_primitives_strict_boundary_validation() {
+        let page_size = get_system_page_size();
+
+        // 1. allocate_guarded_pages rejects 0 and unaligned lengths
+        assert!(allocate_guarded_pages(0).is_err());
+        assert!(allocate_guarded_pages(page_size - 1).is_err());
+        assert!(allocate_guarded_pages(page_size + 1).is_err());
+
+        // 2. allocate_guarded_pages succeeds with valid page multiple
+        let valid_ptr = allocate_guarded_pages(page_size * 2).expect("mmap failed");
+        assert!(!valid_ptr.is_null());
+        assert_eq!((valid_ptr as usize) % page_size, 0);
+
+        // 3. set_page_protection rejects null pointer or zero length
+        assert!(
+            set_page_protection(std::ptr::null_mut(), page_size, PageProtection::NoAccess).is_err()
+        );
+        assert!(set_page_protection(valid_ptr, 0, PageProtection::NoAccess).is_err());
+
+        // 4. deallocate_guarded_pages rejects unaligned pointers or lengths
+        let unaligned_ptr = unsafe { valid_ptr.add(1) };
+        assert!(deallocate_guarded_pages(unaligned_ptr, page_size * 2).is_err());
+        assert!(deallocate_guarded_pages(valid_ptr, (page_size * 2) - 1).is_err());
+
+        // 5. Clean deallocation of valid allocation
+        assert!(deallocate_guarded_pages(valid_ptr, page_size * 2).is_ok());
+    }
 }

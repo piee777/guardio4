@@ -3,7 +3,7 @@
 **Status**: Research Prototype (Explicitly NOT Production-Ready)  
 **Language**: Rust (Edition 2024, compatible with Rust 1.85+)  
 **Location**: repository root (`.`)  
-**Test Suite**: 80/80 tests passed default (68 native + 12 compile-fail doctests); 85/85 with `--features secretmem` (73 native + 12 doctests); 82/82 with `--features test-hooks`; 87/87 with `--features secretmem,test-hooks`. The opt-in `test-hooks` feature contains the reconstructed-key instrumentation used only by the in-flight sampler tests and must never be enabled in production. Clippy `-D warnings` clean; zero compiler warnings; rustfmt compliant; cargo-deny clean.
+**Test Suite**: 79/79 tests passed default (67 native + 12 compile-fail doctests); 84/84 with `--features secretmem` (72 native + 12 doctests); 83/83 with `--features test-hooks` (71 native + 12 doctests); 88/88 with `--features secretmem,test-hooks` (76 native + 12 doctests). The opt-in `test-hooks` feature contains the reconstructed-key instrumentation used only by the in-flight sampler tests and must never be enabled in production. Clippy `-D warnings` clean; zero compiler warnings; rustfmt compliant; cargo-deny clean.
 
 ---
 

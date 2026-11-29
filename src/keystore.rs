@@ -1,8 +1,9 @@
 use std::sync::Mutex;
+#[cfg(all(target_os = "linux", feature = "secretmem"))]
 use std::sync::atomic::AtomicBool;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
 use std::sync::atomic::AtomicUsize;
-#[cfg(feature = "secretmem")]
+#[cfg(all(target_os = "linux", feature = "secretmem"))]
 use std::sync::atomic::Ordering;
 use zeroize::Zeroize;
 
@@ -14,6 +15,7 @@ use crate::platform::{
 };
 
 /// Test hook to simulate unavailability of `memfd_secret` syscall for fallback testing.
+#[cfg(all(target_os = "linux", feature = "secretmem"))]
 #[doc(hidden)]
 pub static TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
@@ -351,7 +353,7 @@ impl ShieldedKeyStore {
     pub fn backend(&self) -> KeyStoreBackend {
         match &self.inner {
             KeyStoreInner::MmapGuarded { .. } => KeyStoreBackend::MmapProtNone,
-            #[cfg(feature = "secretmem")]
+            #[cfg(all(target_os = "linux", feature = "secretmem"))]
             KeyStoreInner::SecretMem { .. } => KeyStoreBackend::SecretMem,
         }
     }
@@ -377,7 +379,7 @@ impl ShieldedKeyStore {
                     _lock: lock_guard,
                 })
             }
-            #[cfg(feature = "secretmem")]
+            #[cfg(all(target_os = "linux", feature = "secretmem"))]
             KeyStoreInner::SecretMem { ptr, len } => Ok(KeyStoreGuard {
                 payload_ptr: *ptr,
                 page_size: *len,
@@ -401,7 +403,7 @@ impl ShieldedKeyStore {
     pub fn payload_address(&self) -> usize {
         match &self.inner {
             KeyStoreInner::MmapGuarded { payload_ptr, .. } => *payload_ptr as usize,
-            #[cfg(feature = "secretmem")]
+            #[cfg(all(target_os = "linux", feature = "secretmem"))]
             KeyStoreInner::SecretMem { ptr, .. } => *ptr as usize,
         }
     }
@@ -409,7 +411,7 @@ impl ShieldedKeyStore {
     pub fn base_address(&self) -> usize {
         match &self.inner {
             KeyStoreInner::MmapGuarded { base_ptr, .. } => *base_ptr as usize,
-            #[cfg(feature = "secretmem")]
+            #[cfg(all(target_os = "linux", feature = "secretmem"))]
             KeyStoreInner::SecretMem { ptr, .. } => *ptr as usize,
         }
     }
@@ -417,7 +419,7 @@ impl ShieldedKeyStore {
     pub fn page_size(&self) -> usize {
         match &self.inner {
             KeyStoreInner::MmapGuarded { page_size, .. } => *page_size,
-            #[cfg(feature = "secretmem")]
+            #[cfg(all(target_os = "linux", feature = "secretmem"))]
             KeyStoreInner::SecretMem { len, .. } => *len,
         }
     }

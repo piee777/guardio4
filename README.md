@@ -99,9 +99,9 @@ MemoryGuard enforces its memory protection invariants across platforms through t
 
 ## 5. Verified Test Suite & Tooling Status
 
-- **Native Test Suite**: **68 native tests** passing under default features; **73 native tests** with `--features secretmem`; **70 / 75** respectively when the opt-in `test-hooks` feature is also enabled.
+- **Native Test Suite**: **67 native tests** passing under default features; **72 native tests** with `--features secretmem`; **71 / 76** respectively when the opt-in `test-hooks` feature is also enabled.
 - **Compile-Fail Doc Tests**: **12 compile-fail doc tests** passing (verifying static compile-time rejection of uninitialized padding bytes, references, raw pointers, and non-POD types).
-- **Total Tests**: **80 tests** (default) / **85 tests** (`secretmem`) / **82 tests** (`test-hooks`) / **87 tests** (`secretmem,test-hooks`), 100% passing across **14 compiled test binaries** (1 lib unit test binary + 1 main binary + 12 integration test binaries).
+- **Total Tests**: **79 tests** (default) / **84 tests** (`secretmem`) / **83 tests** (`test-hooks`) / **88 tests** (`secretmem,test-hooks`), 100% passing across **14 compiled test binaries** (1 lib unit test binary + 1 main binary + 12 integration test binaries).
 - **`test-hooks` Feature**: Instrumentation-only feature required by the two in-flight exposure sampler tests. It intentionally publishes reconstructed key bytes to the test harness and must never be enabled in a production build; default builds contain no such copy.
 - **Miri Dynamic Verification**: Verified on pure-Rust logic (`tests/protected_value_soundness.rs`: 9/9 passing under `-Zmiri-disable-isolation`), confirming zero undefined behavior in representation validation (`bool`, `char`, `NonZero*`) and zero-padding struct layout. Virtual memory FFI syscalls are not supported by Miri.
 - **AddressSanitizer (ASan)**: Executed with `RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu` with exit code 0. ASan confirmed zero memory leaks, use-after-free, or buffer overflows.
@@ -124,7 +124,7 @@ pub struct VaultRecord {
 
 fn main() -> Result<(), SecurityError> {
     // Harden process: disables core dumps and prevents non-root same-UID /proc/pid/mem opens
-    platform::harden_process();
+    harden_process();
 
     // 2. Initialize protected container (automatically selects memfd_secret if compiled)
     let mut vault = VaultRecord::new(
@@ -159,7 +159,7 @@ fn main() -> Result<(), SecurityError> {
 ## 7. Recommended Deployment Checklist
 
 1. **Dedicated Service UID**: Run the process under an isolated service user account. Other user processes on the host cannot open `/proc/<pid>/mem` or call `process_vm_readv` across UID boundaries.
-2. **Process Hardening (`platform::harden_process()`)**: Invoke `harden_process()` immediately at application startup. Sets `PR_SET_DUMPABLE = 0`, preventing same-UID processes and parents from opening `/proc/<pid>/mem` (`EACCES`) and disabling core dumps.
+2. **Process Hardening (`harden_process()`)**: Invoke `harden_process()` immediately at application startup. Sets `PR_SET_DUMPABLE = 0`, preventing same-UID processes and parents from opening `/proc/<pid>/mem` (`EACCES`) and disabling core dumps.
 3. **OS-Level Yama Configuration**: Set `kernel.yama.ptrace_scope >= 2` (or `3` on hardened appliances) to prevent non-admin ptrace attachment.
 4. **Compile with `--features secretmem`**: Enables the `memfd_secret` backend, unmapping keystore pages from the kernel direct map and blinding `/proc/<pid>/mem` readers.
 5. **Scoped Access Discipline**: Use `with_secret_view` rather than `with_read` to avoid accidental `*val` stack copying. Keep closures minimal.

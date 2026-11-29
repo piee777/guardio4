@@ -1,4 +1,4 @@
-use memory_guard::crypto::{
+use memory_guard::_internal::crypto::{
     AeadEngine, ReconstructedKey, generate_nonce, generate_split_key_shares,
 };
 use memory_guard::*;

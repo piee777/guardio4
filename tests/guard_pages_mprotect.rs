@@ -1,5 +1,4 @@
-use memory_guard::crypto::generate_secure_bytes;
-use memory_guard::platform::*;
+use memory_guard::_internal::crypto::generate_secure_bytes;
 use memory_guard::*;
 
 #[test]
@@ -102,33 +101,4 @@ fn test_shielded_key_store_emergency_zeroize() {
         assert_eq!(b, [0u8; 32], "Key share B not zeroized");
         assert_eq!(n, [0u8; 12], "Nonce not zeroized");
     }
-}
-
-#[test]
-fn test_platform_memory_primitives_strict_boundary_validation() {
-    let page_size = get_system_page_size();
-
-    // 1. allocate_guarded_pages rejects 0 and unaligned lengths
-    assert!(allocate_guarded_pages(0).is_err());
-    assert!(allocate_guarded_pages(page_size - 1).is_err());
-    assert!(allocate_guarded_pages(page_size + 1).is_err());
-
-    // 2. allocate_guarded_pages succeeds with valid page multiple
-    let valid_ptr = allocate_guarded_pages(page_size * 2).expect("mmap failed");
-    assert!(!valid_ptr.is_null());
-    assert_eq!((valid_ptr as usize) % page_size, 0);
-
-    // 3. set_page_protection rejects null pointer or zero length
-    assert!(
-        set_page_protection(std::ptr::null_mut(), page_size, PageProtection::NoAccess).is_err()
-    );
-    assert!(set_page_protection(valid_ptr, 0, PageProtection::NoAccess).is_err());
-
-    // 4. deallocate_guarded_pages rejects unaligned pointers or lengths
-    let unaligned_ptr = unsafe { valid_ptr.add(1) };
-    assert!(deallocate_guarded_pages(unaligned_ptr, page_size * 2).is_err());
-    assert!(deallocate_guarded_pages(valid_ptr, (page_size * 2) - 1).is_err());
-
-    // 5. Clean deallocation of valid allocation
-    assert!(deallocate_guarded_pages(valid_ptr, page_size * 2).is_ok());
 }

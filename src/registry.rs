@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Trait implemented by protected memory containers to handle emergency zeroization.
+#[allow(dead_code)]
 pub trait ContainerPurgeHandler: Send + Sync {
     /// Zeroizes keys, ciphertexts, and permanently poisons the container.
     fn emergency_purge(&self);
@@ -32,6 +33,7 @@ pub fn register_active_container_with_id(id: usize, purge_fn: PurgeCallback) {
 }
 
 /// Registers a container's purge callback with the global active container registry.
+#[allow(dead_code)]
 pub fn register_active_container(purge_fn: PurgeCallback) -> usize {
     let id = allocate_container_id();
     register_active_container_with_id(id, purge_fn);

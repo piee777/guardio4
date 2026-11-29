@@ -209,6 +209,19 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
                 self.container.with_read(f)
             }
 
+            /// Scoped read access with a non-dereferenceable `SecretView`, mitigating RSK-01 plaintext copy escapes.
+            #vis fn with_secret_view<R, F: FnOnce(&::memory_guard::SecretView<'_, #data_struct_name>) -> R>(
+                &self,
+                f: F,
+            ) -> Result<R, ::memory_guard::SecurityError> {
+                self.container.with_secret_view(f)
+            }
+
+            /// Returns the active keystore backend of this protected container.
+            #vis fn backend(&self) -> ::memory_guard::KeyStoreBackend {
+                self.container.backend()
+            }
+
             /// Scoped write access with dynamic re-keying and volatile wiping on exit
             #vis fn with_write<R, F: FnOnce(&mut #data_struct_name) -> R>(&mut self, f: F) -> Result<R, ::memory_guard::SecurityError> {
                 self.container.with_write(f)

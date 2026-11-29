@@ -2,7 +2,7 @@
 
 **Runtime Memory Protection & Obfuscation Research Prototype in Rust**
 
-> ⚠️ **RESEARCH PROTOTYPE NOTICE**: `MemoryGuard` is an experimental defense-in-depth security research prototype. It is **explicitly NOT declared production-ready**. It provides userspace memory obfuscation primitives, **not** hardware enclave attestation or kernel-level isolation.
+> **Project status — research preview.** MemoryGuard is an experimental, defense-in-depth library released for research and evaluation. It is **not production-ready** and should not be used as a primary security boundary. It provides userspace memory-obfuscation primitives, not hardware-enclave attestation or kernel-level isolation.
 
 ---
 

@@ -1,10 +1,10 @@
-use memory_guard::*;
+use guardio4::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn main() {
     println!("=================================================================");
-    println!("  MemoryGuard: Hardware-Level mprotect (PROT_NONE) Shielding     ");
+    println!("  guardio4: Hardware-Level mprotect (PROT_NONE) Shielding     ");
     println!("=================================================================\n");
 
     let pid = std::process::id();

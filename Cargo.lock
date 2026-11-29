@@ -321,6 +321,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "guardio4"
+version = "1.5.0"
+dependencies = [
+ "chacha20poly1305",
+ "criterion",
+ "getrandom",
+ "guardio4_macros",
+ "libc",
+ "subtle",
+ "windows-sys 0.59.0",
+ "zeroize",
+]
+
+[[package]]
+name = "guardio4_macros"
+version = "1.5.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -386,29 +409,6 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "memory_guard"
-version = "1.5.0"
-dependencies = [
- "chacha20poly1305",
- "criterion",
- "getrandom",
- "libc",
- "memory_guard_macros",
- "subtle",
- "windows-sys 0.59.0",
- "zeroize",
-]
-
-[[package]]
-name = "memory_guard_macros"
-version = "1.5.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "num-traits"

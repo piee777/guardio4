@@ -1,5 +1,5 @@
 [package]
-name = "memory_guard-fuzz"
+name = "guardio4-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-memory_guard = { path = ".." }
+guardio4 = { path = ".." }
 
 [[bin]]
 name = "fuzz_aead_parse"

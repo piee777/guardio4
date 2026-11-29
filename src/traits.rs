@@ -5,7 +5,7 @@ use std::num::{
 
 use crate::error::SecurityError;
 
-/// Marker and serialization trait for types safe to store inside hardware-shielded MemoryGuard containers.
+/// Marker and serialization trait for types safe to store inside hardware-shielded guardio4 containers.
 ///
 /// # Safety
 /// Implementing this trait is `unsafe` because the container relies on the following guarantees

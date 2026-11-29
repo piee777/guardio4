@@ -1,7 +1,7 @@
-use memory_guard::_internal::crypto::{
+use guardio4::_internal::crypto::{
     AeadEngine, ReconstructedKey, generate_nonce, generate_split_key_shares,
 };
-use memory_guard::*;
+use guardio4::*;
 
 #[test]
 fn test_fuzz_arbitrary_ciphertext_bytes_never_panics() {

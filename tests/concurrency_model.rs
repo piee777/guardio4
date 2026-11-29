@@ -1,6 +1,6 @@
 //! Isolated Concurrency State Machine Verification & Deadlock Freedom Model
 //!
-//! Models the formal concurrency protocol of MemoryGuard:
+//! Models the formal concurrency protocol of guardio4:
 //! - Strict DAG Lock Hierarchy: Tier 1 (Registry) -> Tier 2 (Container State) -> Tier 3 (Keystore)
 //! - Deadlock Freedom Invariant: Locks are strictly acquired in descending tier order, never inverted.
 //! - Poisoning Isolation & Anti-Resurrection under concurrent Reader/Writer/Purge interleavings.

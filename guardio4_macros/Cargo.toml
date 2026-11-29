@@ -1,10 +1,10 @@
 [package]
-name = "memory_guard_macros"
+name = "guardio4_macros"
 version = "1.5.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Compile-time memory safety and layout validation procedural macros for MemoryGuard"
-repository = "https://github.com/piee777/memory_guard"
+description = "Compile-time memory safety and layout validation procedural macros for guardio4"
+repository = "https://github.com/piee777/guardio4"
 readme = "README.md"
 rust-version = "1.85"
 keywords = ["memory", "security", "macros", "layout"]

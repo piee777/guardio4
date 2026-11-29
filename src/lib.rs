@@ -1,4 +1,4 @@
-extern crate self as memory_guard;
+extern crate self as guardio4;
 
 pub(crate) mod container;
 pub(crate) mod crypto;
@@ -57,7 +57,7 @@ pub use watchdog::{AntiDebug, GuardianThread, WatchdogPolicy};
 ///
 /// Structs with uninitialized padding bytes are rejected at compile time:
 /// ```compile_fail
-/// use memory_guard_macros::protected;
+/// use guardio4_macros::protected;
 ///
 /// #[protected]
 /// pub struct PaddedStruct {
@@ -68,7 +68,7 @@ pub use watchdog::{AntiDebug, GuardianThread, WatchdogPolicy};
 ///
 /// Structs with references are rejected at compile time:
 /// ```compile_fail
-/// use memory_guard_macros::protected;
+/// use guardio4_macros::protected;
 ///
 /// #[protected]
 /// pub struct RefStruct<'a> {
@@ -78,7 +78,7 @@ pub use watchdog::{AntiDebug, GuardianThread, WatchdogPolicy};
 ///
 /// Structs with raw pointers are rejected at compile time:
 /// ```compile_fail
-/// use memory_guard_macros::protected;
+/// use guardio4_macros::protected;
 ///
 /// #[protected]
 /// pub struct PtrStruct {
@@ -88,7 +88,7 @@ pub use watchdog::{AntiDebug, GuardianThread, WatchdogPolicy};
 ///
 /// Non-`ProtectedValue` types cannot be passed to containers:
 /// ```compile_fail
-/// use memory_guard::ProtectedValue;
+/// use guardio4::ProtectedValue;
 ///
 /// struct NonPod {
 ///     data: String,
@@ -97,7 +97,7 @@ pub use watchdog::{AntiDebug, GuardianThread, WatchdogPolicy};
 /// fn check<T: ProtectedValue>() {}
 /// check::<NonPod>();
 /// ```
-pub use memory_guard_macros::{Protected, protected};
+pub use guardio4_macros::{Protected, protected};
 
 // =========================================================================
 // ERGONOMIC EXTENSION TRAIT & DECLARATIVE MACRO
@@ -176,7 +176,7 @@ mod tests {
         let nonce = generate_nonce().expect("Failed to generate nonce");
         let ad = b"container-binding-ad";
 
-        let original_data = b"MemoryGuard Enterprise Confidential Payload! 2026";
+        let original_data = b"guardio4 Enterprise Confidential Payload! 2026";
         let mut buffer = original_data.to_vec();
 
         // Encrypt in-place (appends 16-byte Poly1305 authentication tag)

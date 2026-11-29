@@ -1,4 +1,4 @@
-# MemoryGuard: Remaining Security Risks, Structural Weaknesses & Limitations
+# guardio4: Remaining Security Risks, Structural Weaknesses & Limitations
 
 **Classification**: Formal Risk & Vulnerability Catalog  
 **Auditor**: Independent Principal Systems Security & Cryptographic Engineer  
@@ -9,7 +9,7 @@
 
 ## 1. Executive Risk Summary
 
-Despite significant hardening (integration of ChaCha20-Poly1305 AEAD, zeroization of reconstructed keys, hardware MMU guard pages, and registry lock-poisoning resilience), several **fundamental security risks, architectural limitations, and potential vulnerabilities** remain in `MemoryGuard`.
+Despite significant hardening (integration of ChaCha20-Poly1305 AEAD, zeroization of reconstructed keys, hardware MMU guard pages, and registry lock-poisoning resilience), several **fundamental security risks, architectural limitations, and potential vulnerabilities** remain in `guardio4`.
 
 Userspace memory protection libraries operate under strict OS kernel and hardware constraints. This document details every remaining risk, evaluates its operational impact, provides concrete exploit scenarios, and details strategic remediation requirements.
 
@@ -55,7 +55,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 ---
 
 ### RSK-02: Uninitialized Padding Byte Undefined Behavior in `#[protected]`
-* **Affected Component**: `memory_guard_macros/src/lib.rs:68-75`
+* **Affected Component**: `guardio4_macros/src/lib.rs:68-75`
 * **Mechanics**:
   The `#[protected]` macro accepts arbitrary structs with named fields, adds `#[repr(C)]`, and unconditionally emits `unsafe impl ProtectedValue for #data_struct_name {}`.
   For example:
@@ -144,7 +144,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 * **Affected Component**: `src/crypto.rs:21-23`, `111-131`
 * **Mechanics**:
   The `chacha20poly1305` crate uses hardware-accelerated vector instructions (AVX2, AVX-512, ARM Neon) to process 64-byte blocks. Plaintext blocks are loaded directly into 256-bit YMM or 512-bit ZMM CPU vector registers.
-  While `MemoryGuard` calls `secure_zero()` on stack and heap memory buffers, userspace software **cannot scrub CPU hardware registers** without inline assembly (`vzeroall` / `pxor`).
+  While `guardio4` calls `secure_zero()` on stack and heap memory buffers, userspace software **cannot scrub CPU hardware registers** without inline assembly (`vzeroall` / `pxor`).
 * **Impact**:
   Plaintext cryptographic keys and secrets remain in CPU registers long after closure execution finishes, until overwritten by unrelated math or string operations.
 * **Remediation Path**:
@@ -177,7 +177,7 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 * **Mechanics**:
   On unprivileged Linux environments, non-root users have a strict `RLIMIT_MEMLOCK` resource quota (often 64 KiB or 512 KiB by default, checked via `ulimit -l`).
   Each `ShieldedKeyStore` allocates 3 virtual memory pages (12 KiB on 4 KiB architectures). When multiple containers are created, `libc::mlock` fails with `ENOMEM`.
-  Under `LockPolicy::BestEffort`, `MemoryGuard` prints a warning to `stderr` and continues execution without memory pinning.
+  Under `LockPolicy::BestEffort`, `guardio4` prints a warning to `stderr` and continues execution without memory pinning.
 * **Impact**:
   In constrained or containerized environments (Docker, Kubernetes) without elevated `IPC_LOCK` privileges, `BestEffort` silently allows ciphertext and keys to be paged out to unencrypted swap partitions (`/dev/swap`).
 * **Remediation Path**:
@@ -221,13 +221,13 @@ Userspace memory protection libraries operate under strict OS kernel and hardwar
 
 ## 4. Strategic Evolution & Architecture Recommendations
 
-To advance `MemoryGuard` from a hardened experimental prototype to an enterprise-grade security library, the following architectural redesign is recommended:
+To advance `guardio4` from a hardened experimental prototype to an enterprise-grade security library, the following architectural redesign is recommended:
 
 1. **Replace Custom Macro and Traits with `bytemuck` Ecosystem Standards**:
    Deprecate custom byte transmutation in `traits.rs`. Enforce `bytemuck::Pod` + `bytemuck::Zeroable` as mandatory bounds. This mathematically guarantees zero uninitialized padding bytes and valid bit representations at compile time.
 2. **Move from Blanket `Copy` to Linear Guard Accessors**:
    Eliminate `T: Copy`. Implement zeroizing move guards or visitor closures (`with_borrow`) that reject cloning secrets outside the lexical protection boundary.
 3. **Integrate Linux `seccomp-bpf` Filters**:
-   Provide an optional initialization sandbox (`memory_guard::sandbox::lockdown()`) that disables `ptrace`, `process_vm_readv`, and core dumps via the kernel BPF filter engine.
+   Provide an optional initialization sandbox (`guardio4::sandbox::lockdown()`) that disables `ptrace`, `process_vm_readv`, and core dumps via the kernel BPF filter engine.
 4. **Hardware Enclave Integration**:
    For threat models requiring genuine resistance against root or kernel-level attackers, integrate hardware enclaves (Intel SGX via Fortanix EDP, AMD SEV, or AWS Nitro Enclaves) rather than relying on userspace virtual memory permissions.

@@ -1,5 +1,5 @@
-use memory_guard::_internal::crypto::generate_secure_bytes;
-use memory_guard::*;
+use guardio4::_internal::crypto::generate_secure_bytes;
+use guardio4::*;
 
 #[test]
 fn test_shielded_key_store_page_alignment_and_guard_bounds() {

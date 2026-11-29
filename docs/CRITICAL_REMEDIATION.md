@@ -1,8 +1,8 @@
-# MemoryGuard: Critical Security Defect Remediation Report
+# guardio4: Critical Security Defect Remediation Report
 
 **Document Type**: Engineering Security Remediation & Soundness Audit Resolution  
 **Scope**: Elimination of Critical Soundness, Macro, Concurrency, and Type System Defects  
-**Target Repository**: `MemoryGuard`  
+**Target Repository**: `guardio4`  
 **Host Platform**: Linux 7.2.7-1-cachyos (x86_64)  
 **Compiler**: rustc 1.90.0-nightly / Rust Edition 2024  
 **Date**: November 2026  
@@ -12,7 +12,7 @@
 
 ## 1. Executive Summary
 
-Following the adversarial independent security audit of `MemoryGuard`, four critical categories of unresolved soundness and concurrency defects were slated for remediation. In strict adherence to security mandates, no new features or architectural expansions were introduced. All efforts were concentrated exclusively on eliminating undefined behavior (UB), invalid representations in safe APIs, macro-level uninitialized padding leaks, and unsynchronized data races.
+Following the adversarial independent security audit of `guardio4`, four critical categories of unresolved soundness and concurrency defects were slated for remediation. In strict adherence to security mandates, no new features or architectural expansions were introduced. All efforts were concentrated exclusively on eliminating undefined behavior (UB), invalid representations in safe APIs, macro-level uninitialized padding leaks, and unsynchronized data races.
 
 Every identified critical defect has been systematically remediated, validated against the Rust memory model, and verified through native test suites, Miri execution, compile-fail tests, and regression stress tests.
 
@@ -131,10 +131,10 @@ Manual implementations of `ProtectedValue` for custom types must adhere to the `
 ## 3. Priority 2 — Procedural Macro Soundness Remediation
 
 ### 3.1 Description & Original Vulnerable Code
-In `memory_guard_macros/src/lib.rs:68-75`:
+In `guardio4_macros/src/lib.rs:68-75`:
 
 ```rust
-// ORIGINAL VULNERABLE CODE in memory_guard_macros/src/lib.rs
+// ORIGINAL VULNERABLE CODE in guardio4_macros/src/lib.rs
 let expanded = quote! {
     #[repr(C)]
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,7 +162,7 @@ let expanded = quote! {
    The macro injects a compile-time assertion in the generated code verifying that the total struct size equals the sum of its individual field sizes:
    ```rust
    const _: () = {
-       fn assert_field_implements_protected<V: ::memory_guard::ProtectedValue>() {}
+       fn assert_field_implements_protected<V: ::guardio4::ProtectedValue>() {}
        fn assert_all_fields_protected() {
            #(
                assert_field_implements_protected::<#field_types>();
@@ -172,7 +172,7 @@ let expanded = quote! {
        let total_field_size = 0 #( + std::mem::size_of::<#field_types>() )*;
        assert!(
            std::mem::size_of::<#data_struct_name>() == total_field_size,
-           "#[protected] soundness rejection: Struct contains uninitialized padding bytes! MemoryGuard prohibits structs with padding to prevent information leakage and UB."
+           "#[protected] soundness rejection: Struct contains uninitialized padding bytes! guardio4 prohibits structs with padding to prevent information leakage and UB."
        );
    };
    ```
@@ -339,7 +339,7 @@ We investigated migrating from `Copy` to move-only / non-Copy semantics:
 - **Affinity and Linear Types**: Rust does not possess true linear types (values that *must* be consumed exactly once and cannot be dropped or copied).
 
 ### 5.3 Safeguards & Threat Model Documentation
-1. Clearly documented in `docs/THREAT_MODEL.md` that **MemoryGuard protects data at rest in RAM and during cryptographic transit**, but cannot prevent caller-level exfiltration.
+1. Clearly documented in `docs/THREAT_MODEL.md` that **guardio4 protects data at rest in RAM and during cryptographic transit**, but cannot prevent caller-level exfiltration.
 2. `ProtectedReadGuard` and `ProtectedWriteGuard` apply volatile `secure_zero()` on drop to scrub their own internal stack buffers.
 3. Updated developer guidance: Callers should minimize the lexical duration of `.with_read()` and avoid copying secret fields into unmanaged variables.
 
@@ -396,6 +396,6 @@ cargo check --manifest-path fuzz/Cargo.toml
 
 ## 8. Final Statement
 
-MemoryGuard’s identified critical soundness defects and concurrency race conditions have been fully eliminated. The type system now rigorously defends representation invariants, the procedural macro statically rejects uninitialized padding, and emergency purges adhere to strict synchronization guarantees.
+guardio4’s identified critical soundness defects and concurrency race conditions have been fully eliminated. The type system now rigorously defends representation invariants, the procedural macro statically rejects uninitialized padding, and emergency purges adhere to strict synchronization guarantees.
 
-In strict compliance with audit policy: **MemoryGuard remains categorized as an educational and defensive research prototype and is NOT declared production-ready.**
+In strict compliance with audit policy: **guardio4 remains categorized as an educational and defensive research prototype and is NOT declared production-ready.**

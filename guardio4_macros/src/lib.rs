@@ -119,7 +119,7 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
         // 1. Assert all field types implement ProtectedValue.
         // 2. Assert the struct has ZERO uninitialized padding bytes under repr(C).
         const _: () = {
-            fn assert_field_implements_protected<V: ::memory_guard::ProtectedValue>() {}
+            fn assert_field_implements_protected<V: ::guardio4::ProtectedValue>() {}
             fn assert_all_fields_protected() {
                 #(
                     assert_field_implements_protected::<#field_types>();
@@ -129,7 +129,7 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
             let total_field_size = 0 #( + std::mem::size_of::<#field_types>() )*;
             assert!(
                 std::mem::size_of::<#data_struct_name>() == total_field_size,
-                "#[protected] soundness rejection: Struct contains uninitialized padding bytes! MemoryGuard prohibits structs with padding to prevent information leakage and UB."
+                "#[protected] soundness rejection: Struct contains uninitialized padding bytes! guardio4 prohibits structs with padding to prevent information leakage and UB."
             );
         };
 
@@ -140,7 +140,7 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
         //    guaranteeing that any invalid representation in any field rejects the entire struct with an error.
         // 3. Lifetime & Concurrency: All fields implement ProtectedValue, guaranteeing 'static, Send, Sync, and Copy.
         // 4. Memory Isolation: The macro rejects references and pointers, ensuring no pointers reference external memory.
-        unsafe impl ::memory_guard::ProtectedValue for #data_struct_name {
+        unsafe impl ::guardio4::ProtectedValue for #data_struct_name {
             fn copy_to_slice(&self, dest: &mut [u8]) {
                 assert_eq!(
                     dest.len(),
@@ -155,9 +155,9 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
                 )*
             }
 
-            fn from_slice(src: &[u8]) -> Result<Self, ::memory_guard::SecurityError> {
+            fn from_slice(src: &[u8]) -> Result<Self, ::guardio4::SecurityError> {
                 if src.len() != std::mem::size_of::<Self>() {
-                    return Err(::memory_guard::SecurityError::InvalidRepresentation(format!(
+                    return Err(::guardio4::SecurityError::InvalidRepresentation(format!(
                         "Source slice length {} does not match size of struct {}",
                         src.len(),
                         std::mem::size_of::<Self>()
@@ -169,7 +169,7 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
                         let field_size = std::mem::size_of::<#field_types>();
                         let field_slice = &src[offset..offset + field_size];
                         offset += field_size;
-                        <#field_types as ::memory_guard::ProtectedValue>::from_slice(field_slice)?
+                        <#field_types as ::guardio4::ProtectedValue>::from_slice(field_slice)?
                     };
                 )*
                 Ok(Self {
@@ -180,55 +180,55 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
 
         /// Transparent, heap-encrypted, split-key secure container
         #vis struct #struct_name {
-            container: ::memory_guard::ProtectedMemory<#data_struct_name>,
+            container: ::guardio4::ProtectedMemory<#data_struct_name>,
         }
 
         impl #struct_name {
             /// Constructs the struct, immediately encrypting fields into locked physical RAM
-            #vis fn new(#(#field_names: #field_types),*) -> Result<Self, ::memory_guard::SecurityError> {
+            #vis fn new(#(#field_names: #field_types),*) -> Result<Self, ::guardio4::SecurityError> {
                 let data = #data_struct_name {
                     #(#field_names),*
                 };
                 Ok(Self {
-                    container: ::memory_guard::ProtectedMemory::new(data)?,
+                    container: ::guardio4::ProtectedMemory::new(data)?,
                 })
             }
 
             /// Constructs the struct with a specific memory locking policy
-            #vis fn with_policy(#(#field_names: #field_types),*, policy: ::memory_guard::LockPolicy) -> Result<Self, ::memory_guard::SecurityError> {
+            #vis fn with_policy(#(#field_names: #field_types),*, policy: ::guardio4::LockPolicy) -> Result<Self, ::guardio4::SecurityError> {
                 let data = #data_struct_name {
                     #(#field_names),*
                 };
                 Ok(Self {
-                    container: ::memory_guard::ProtectedMemory::with_policy(data, policy)?,
+                    container: ::guardio4::ProtectedMemory::with_policy(data, policy)?,
                 })
             }
 
             /// Scoped read access with automatic volatile wiping on exit
-            #vis fn with_read<R, F: FnOnce(&#data_struct_name) -> R>(&self, f: F) -> Result<R, ::memory_guard::SecurityError> {
+            #vis fn with_read<R, F: FnOnce(&#data_struct_name) -> R>(&self, f: F) -> Result<R, ::guardio4::SecurityError> {
                 self.container.with_read(f)
             }
 
             /// Scoped read access with a non-dereferenceable `SecretView`, mitigating RSK-01 plaintext copy escapes.
-            #vis fn with_secret_view<R, F: FnOnce(&::memory_guard::SecretView<'_, #data_struct_name>) -> R>(
+            #vis fn with_secret_view<R, F: FnOnce(&::guardio4::SecretView<'_, #data_struct_name>) -> R>(
                 &self,
                 f: F,
-            ) -> Result<R, ::memory_guard::SecurityError> {
+            ) -> Result<R, ::guardio4::SecurityError> {
                 self.container.with_secret_view(f)
             }
 
             /// Returns the active keystore backend of this protected container.
-            #vis fn backend(&self) -> ::memory_guard::KeyStoreBackend {
+            #vis fn backend(&self) -> ::guardio4::KeyStoreBackend {
                 self.container.backend()
             }
 
             /// Scoped write access with dynamic re-keying and volatile wiping on exit
-            #vis fn with_write<R, F: FnOnce(&mut #data_struct_name) -> R>(&mut self, f: F) -> Result<R, ::memory_guard::SecurityError> {
+            #vis fn with_write<R, F: FnOnce(&mut #data_struct_name) -> R>(&mut self, f: F) -> Result<R, ::guardio4::SecurityError> {
                 self.container.with_write(f)
             }
 
             /// Rotates the ChaCha20-Poly1305 encryption key and nonce, re-encrypting ciphertext in RAM
-            #vis fn rotate(&mut self) -> Result<(), ::memory_guard::SecurityError> {
+            #vis fn rotate(&mut self) -> Result<(), ::guardio4::SecurityError> {
                 self.container.rotate()
             }
 
@@ -238,8 +238,8 @@ pub fn protected(_args: TokenStream, input: TokenStream) -> TokenStream {
             }
 
             /// Wraps into an Arc<ConcurrentProtected<...>> for multi-threaded sharing
-            #vis fn into_shared(self) -> std::sync::Arc<::memory_guard::ConcurrentProtected<#data_struct_name>> {
-                std::sync::Arc::new(::memory_guard::ConcurrentProtected::from_protected(self.container))
+            #vis fn into_shared(self) -> std::sync::Arc<::guardio4::ConcurrentProtected<#data_struct_name>> {
+                std::sync::Arc::new(::guardio4::ConcurrentProtected::from_protected(self.container))
             }
         }
     };

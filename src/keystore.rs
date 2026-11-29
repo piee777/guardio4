@@ -517,7 +517,7 @@ impl<'a> Drop for KeyStoreGuard<'a> {
             if let Err(err) =
                 set_page_protection(self.payload_ptr, self.page_size, PageProtection::NoAccess)
             {
-                eprintln!("[FATAL] MemoryGuard failed to re-seal key page to PROT_NONE: {err}");
+                eprintln!("[FATAL] guardio4 failed to re-seal key page to PROT_NONE: {err}");
                 std::process::abort();
             }
         }

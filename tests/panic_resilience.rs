@@ -1,4 +1,4 @@
-use memory_guard::*;
+use guardio4::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]

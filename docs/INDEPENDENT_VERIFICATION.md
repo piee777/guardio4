@@ -1,8 +1,8 @@
-# MemoryGuard: Independent Security Verification & Skeptical Code Audit
+# guardio4: Independent Security Verification & Skeptical Code Audit
 
 **Document Type**: Independent Principal Rust Security Engineer Audit  
 **Auditor**: Independent Principal Systems Security & Cryptographic Engineer  
-**Target Repository**: `MemoryGuard` (commit state at hardening verification phase)  
+**Target Repository**: `guardio4` (commit state at hardening verification phase)  
 **Host Platform**: Linux 7.2.7-1-cachyos (x86_64)  
 **Compiler**: rustc 1.90.0-nightly / Rust Edition 2024  
 **Date**: November 2026  
@@ -12,7 +12,7 @@
 
 ## 1. Executive Summary & Verification Methodology
 
-An independent, adversarial verification audit of `MemoryGuard` was conducted. In accordance with audit standards, previous claims in `docs/SECURITY_AUDIT.md`, `docs/THREAT_MODEL.md`, `PROJECT_STATE.md`, and `README.md` were treated not as facts, but as unverified assertions requiring rigorous confirmation against the actual Rust source code, operational semantics, and system call behaviors.
+An independent, adversarial verification audit of `guardio4` was conducted. In accordance with audit standards, previous claims in `docs/SECURITY_AUDIT.md`, `docs/THREAT_MODEL.md`, `PROJECT_STATE.md`, and `README.md` were treated not as facts, but as unverified assertions requiring rigorous confirmation against the actual Rust source code, operational semantics, and system call behaviors.
 
 Every security claim was investigated and classified into one of four formal tiers:
 * **VERIFIED**: Directly supported by source code, mathematical proofs, and reproducible test evidence.
@@ -63,7 +63,7 @@ Every security claim was investigated and classified into one of four formal tie
     In a 96-bit random nonce space ($2^{96} \approx 7.92 \times 10^{28}$), the probability of collision after $q$ messages under the same key $K$ is:
     $$P \approx 1 - \exp\left(-\frac{q^2}{2 \times 2^{96}}\right) \approx \frac{q^2}{2^{97}}$$
   - For $q = 10,000$ (as tested in `tests/cryptographic_security.rs:74-86`), $P \approx \frac{10^8}{3.16 \times 10^{29}} \approx 3.16 \times 10^{-22}$. Testing 10,000 samples without collision proves nothing about algorithmic safety.
-  - While `MemoryGuard` generates a fresh key per write transaction in `ProtectedWriteGuard::drop`, claiming a "monotonic process-unique counter guarantee" is false. If key derivation fails or keys are static, collision resistance relies purely on the 96-bit birthday bound ($2^{48}$ limit).
+  - While `guardio4` generates a fresh key per write transaction in `ProtectedWriteGuard::drop`, claiming a "monotonic process-unique counter guarantee" is false. If key derivation fails or keys are static, collision resistance relies purely on the 96-bit birthday bound ($2^{48}$ limit).
 
 ### 2.3 Associated Data (AD) Handling & Cross-Container Isolation
 * **Claimed**: "Associated Data (AD) binds ciphertext to container registration, preventing cross-container ciphertext transplant attacks" (`PROJECT_STATE.md:24`, `docs/SECURITY_AUDIT.md:24`).
@@ -211,7 +211,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
 ## 6. ProtectedValue and Procedural Macro Audit
 
 ### 6.1 Uninitialized Padding Bytes Undefined Behavior
-* **Files**: `src/traits.rs:11-45`, `memory_guard_macros/src/lib.rs:68-75`
+* **Files**: `src/traits.rs:11-45`, `guardio4_macros/src/lib.rs:68-75`
 * **Audit Verdict**: **VERIFIED (Defect Remediated)**
 * **Analysis**:
   The procedural macro `#[protected]` previously accepted arbitrary structs and unconditionally emitted `unsafe impl ProtectedValue`, copying uninitialized padding bytes into initialized slices and leaking sensitive stack residue.
@@ -266,7 +266,7 @@ A critical requirement of this audit is distinguishing guaranteed cleanup from b
 ## 8. Benchmark Verification
 
 ### 8.1 Empirical Reproducibility & Measurement Analysis
-* **Files**: `benches/memory_guard_benchmarks.rs`, `target/criterion/`
+* **Files**: `benches/guardio4_benchmarks.rs`, `target/criterion/`
 * **Host Environment**: Linux 7.2.7-1-cachyos, Release Profile.
 
 ### 8.2 Published README Claims vs. Criterion Raw Data
@@ -342,8 +342,8 @@ cargo check --manifest-path fuzz/Cargo.toml
 
 ## 11. Final Auditor Verdict
 
-`MemoryGuard` incorporates sound, audited cryptographic primitives (`chacha20poly1305`, `zeroize`, `getrandom`), and its core lifecycle successfully reduces the duration of plaintext exposure in RAM.
+`guardio4` incorporates sound, audited cryptographic primitives (`chacha20poly1305`, `zeroize`, `getrandom`), and its core lifecycle successfully reduces the duration of plaintext exposure in RAM.
 
 Following the critical remediation phase, the previous type system soundness holes (invalid `bool`/`char` representations), macro-level padding byte UB, and emergency purge concurrency races have been eliminated and verified under Miri, compile-fail tests, and stress harnesses.
 
-However, due to structural limitations inherent to userspace memory management (kernel tracer freeze, lack of hardware enclave attestation, and caller-level `Copy` trait duplication), **MemoryGuard must NOT be declared production-ready**. It stands verified as an advanced, educational research prototype for defense-in-depth memory obfuscation.
+However, due to structural limitations inherent to userspace memory management (kernel tracer freeze, lack of hardware enclave attestation, and caller-level `Copy` trait duplication), **guardio4 must NOT be declared production-ready**. It stands verified as an advanced, educational research prototype for defense-in-depth memory obfuscation.

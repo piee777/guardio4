@@ -1,8 +1,8 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use memory_guard::_internal::crypto::{
+use guardio4::_internal::crypto::{
     AeadEngine, ReconstructedKey, generate_nonce, generate_split_key_shares,
 };
-use memory_guard::*;
+use guardio4::*;
 use std::hint::black_box;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -49,12 +49,12 @@ fn bench_storage_comparison(c: &mut Criterion) {
         });
     });
 
-    // MemoryGuard: Scoped Read (includes mprotect lift, share read, ChaCha20-Poly1305 decryption, reseal to PROT_NONE)
+    // guardio4: Scoped Read (includes mprotect lift, share read, ChaCha20-Poly1305 decryption, reseal to PROT_NONE)
     let protected = 0x1234_5678_9ABC_DEF0u64
         .protect_with_policy(LockPolicy::BestEffort)
         .expect("Protection failed");
 
-    group.bench_function("3_MemoryGuard_Scoped_Read", |b| {
+    group.bench_function("3_guardio4_Scoped_Read", |b| {
         b.iter(|| {
             protected
                 .with_read(|val| {
@@ -64,8 +64,8 @@ fn bench_storage_comparison(c: &mut Criterion) {
         });
     });
 
-    // MemoryGuard: Container Construction
-    group.bench_function("4_MemoryGuard_Create_Container", |b| {
+    // guardio4: Container Construction
+    group.bench_function("4_guardio4_Create_Container", |b| {
         b.iter(|| {
             let c = black_box(0x1234_5678_9ABC_DEF0u64)
                 .protect_with_policy(LockPolicy::BestEffort)
@@ -74,12 +74,12 @@ fn bench_storage_comparison(c: &mut Criterion) {
         });
     });
 
-    // MemoryGuard: Scoped Write (decrypt, mutate, derive fresh keys/nonce, AEAD re-encrypt, reseal)
+    // guardio4: Scoped Write (decrypt, mutate, derive fresh keys/nonce, AEAD re-encrypt, reseal)
     let mut protected_write = 0x1234_5678_9ABC_DEF0u64
         .protect_with_policy(LockPolicy::BestEffort)
         .expect("Protection failed");
 
-    group.bench_function("5_MemoryGuard_Scoped_Write", |b| {
+    group.bench_function("5_guardio4_Scoped_Write", |b| {
         b.iter(|| {
             protected_write
                 .with_write(|val| {
@@ -89,8 +89,8 @@ fn bench_storage_comparison(c: &mut Criterion) {
         });
     });
 
-    // MemoryGuard: Ciphertext Rotation
-    group.bench_function("6_MemoryGuard_Rotate", |b| {
+    // guardio4: Ciphertext Rotation
+    group.bench_function("6_guardio4_Rotate", |b| {
         b.iter(|| {
             protected_write.rotate().expect("Rotation failed");
         });

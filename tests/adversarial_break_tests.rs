@@ -1,4 +1,4 @@
-//! Adversarial Security & Penetration Tests for MemoryGuard
+//! Adversarial Security & Penetration Tests for guardio4
 //!
 //! Evaluates realistic security boundaries, failure modes, and threat model limits
 //! under adversarial memory inspection on Linux.
@@ -6,8 +6,8 @@
 #![cfg(target_os = "linux")]
 
 #[allow(unused_imports)]
-use memory_guard::_internal::{container, crypto, keystore, platform, watchdog};
-use memory_guard::*;
+use guardio4::_internal::{container, crypto, keystore, platform, watchdog};
+use guardio4::*;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::{Arc, Barrier};

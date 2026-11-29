@@ -1,7 +1,7 @@
-# MemoryGuard: Comprehensive Threat Model & Security Posture
+# guardio4: Comprehensive Threat Model & Security Posture
 
 **Specification Version**: 1.1.0  
-**Target Architecture**: `MemoryGuard` OS-Enforced Runtime Memory Protection  
+**Target Architecture**: `guardio4` OS-Enforced Runtime Memory Protection  
 **Classification**: Engineering Threat Model Specification  
 **Status**: Independently Verified (Hardened Library Phase)  
 
@@ -9,13 +9,13 @@
 
 ## 1. Security Goal & Definition
 
-The explicit, defensible security goal of **MemoryGuard** is:
+The explicit, defensible security goal of **guardio4** is:
 
 > *"Minimize plaintext exposure windows and reduce the attack surface associated with sensitive runtime memory in process address spaces."*
 
-MemoryGuard does **not** and cannot claim that secrets never exist in plaintext in RAM. Plaintext must necessarily be reconstructed in transient stack buffers to perform authorized computations. MemoryGuard ensures that resting secrets exist only as **ChaCha20-Poly1305 AEAD ciphertext**, key shares are locked in **`PROT_NONE` virtual memory guard pages**, and plaintext exposure is strictly bounded to the lexical scope of an executed closure, followed by volatile zeroization.
+guardio4 does **not** and cannot claim that secrets never exist in plaintext in RAM. Plaintext must necessarily be reconstructed in transient stack buffers to perform authorized computations. guardio4 ensures that resting secrets exist only as **ChaCha20-Poly1305 AEAD ciphertext**, key shares are locked in **`PROT_NONE` virtual memory guard pages**, and plaintext exposure is strictly bounded to the lexical scope of an executed closure, followed by volatile zeroization.
 
-MemoryGuard provides **OS-enforced runtime memory protection** via standard operating system virtual memory primitives (`mmap`, `mprotect`, `mlock`). It is **not** a hardware enclave (such as Intel SGX, AMD SEV, or ARM TrustZone) and does not provide hardware attestation against a compromised kernel.
+guardio4 provides **OS-enforced runtime memory protection** via standard operating system virtual memory primitives (`mmap`, `mprotect`, `mlock`). It is **not** a hardware enclave (such as Intel SGX, AMD SEV, or ARM TrustZone) and does not provide hardware attestation against a compromised kernel.
 
 ---
 
@@ -26,7 +26,7 @@ MemoryGuard provides **OS-enforced runtime memory protection** via standard oper
 | Threat | Threat Agent / Vector | Mechanism of Mitigation |
 | :--- | :--- | :--- |
 | **Static Memory Dump Scrapers** | Malware scanning RAM for known patterns (private key headers, credit card regexes, cleartext tokens via `strings`). | Secrets in RAM reside as high-entropy ChaCha20-Poly1305 ciphertext with randomized nonces. Static signature scans find only cryptographic noise. |
-| **Accidental OS Crash & Core Dumps** | Automated kernel crash handlers (`gcore`, `coredumpctl`, `/proc/kcore`) dumping process memory to persistent storage. | MemoryGuard invokes `libc::madvise(..., MADV_DONTDUMP)` on Linux for both ciphertext and shielded key pages, excluding them from core dumps. |
+| **Accidental OS Crash & Core Dumps** | Automated kernel crash handlers (`gcore`, `coredumpctl`, `/proc/kcore`) dumping process memory to persistent storage. | guardio4 invokes `libc::madvise(..., MADV_DONTDUMP)` on Linux for both ciphertext and shielded key pages, excluding them from core dumps. |
 | **OS Virtual Memory Swap Persistence** | OS swapping memory pages to unencrypted swap partitions (`/dev/swap`, `pagefile.sys`). | Backing pages are locked into physical RAM via `libc::mlock` / `VirtualLock`, preventing swapfile persistence. |
 | **Differential Memory Search Scanners** | Interactive cheat tools (e.g. Cheat Engine, GameGuardian) performing "Unchanged Value" differential diffs across snapshots. | Calling `.rotate()` derives fresh random split keys and nonces, re-encrypting the ciphertext in-place. All bytes mutate, blinding differential scans. |
 | **Accidental Heap / Buffer Overflow** | Buffer underflow or overflow from adjacent unmanaged allocations reading sensitive key pages. | `ShieldedKeyStore` places permanent `PROT_NONE` Lower and Upper Guard Pages immediately adjacent to the payload page, causing immediate OS `SIGSEGV` via page tables on sequential overflow. |
@@ -55,9 +55,9 @@ The following threats are **outside the security boundary** of userspace memory 
 2. **Malicious Kernel / Root Attackers**:
    An attacker with root, `CAP_SYS_ADMIN`, or kernel-level control can inspect physical RAM via kernel modules, DMA devices, or virtualization hypervisors, bypassing all OS-level virtual memory protections.
 3. **Hardware & Cold-Boot Attacks**:
-   MemoryGuard does not protect against physical hardware interposers, bus sniffers, Rowhammer, or DRAM freezing (cold-boot attacks).
+   guardio4 does not protect against physical hardware interposers, bus sniffers, Rowhammer, or DRAM freezing (cold-boot attacks).
 4. **Caller Exfiltration & Leaks**:
-   If the developer's closure copies plaintext out (e.g. `let leaked = container.with_read(|v| *v)?`), MemoryGuard cannot prevent the caller from mismanaging the exported value.
+   If the developer's closure copies plaintext out (e.g. `let leaked = container.with_read(|v| *v)?`), guardio4 cannot prevent the caller from mismanaging the exported value.
 5. **Microarchitectural & Side-Channel Leakage**:
    Spectre, Meltdown, cache-timing side-channels, and speculative execution side-channels are governed by CPU microcode and hardware boundaries, not software memory encryption wrappers.
 
@@ -98,7 +98,7 @@ ReconstructedKey drops -> Zeroize clears temporary key array from memory
 ### 4.1 Strict Representation Invariants on Deserialization
 Under the Rust language memory model, instantiating values with invalid bit patterns (such as a `bool` whose byte value is neither `0x00` nor `0x01`, or a `char` whose value is in the surrogate range `0xD800..=0xDFFF` or `> 0x10FFFF`) is **immediate undefined behavior**.
 
-MemoryGuard enforces the following invariants:
+guardio4 enforces the following invariants:
 1. **Fallible Deserialization**: All types implementing `ProtectedValue` must provide `from_slice(src: &[u8]) -> Result<Self, SecurityError>`. Safe functions never perform unrestricted transmutation (`assume_init`) without representation validation.
 2. **Exhaustive Validation**:
    - `bool`: accepts strictly `0x00` and `0x01`. All other bytes return `Err(SecurityError::InvalidRepresentation)`.
@@ -140,7 +140,7 @@ The dereference operation duplicates the plaintext out of the protected memory c
 No userspace Rust library can prevent a caller from copying data from an immutable reference `&T` if `T` is copiable, or from copying individual primitive fields (`let token = val.auth_token;`).
 
 **Defense-in-Depth Guidance**:
-- MemoryGuard guarantees protection for data **at rest in RAM** and **during encrypted lifecycle transitions**.
+- guardio4 guarantees protection for data **at rest in RAM** and **during encrypted lifecycle transitions**.
 - Plaintext exposure is strictly bounded to the lexical scope of `.with_read()` or `.with_write()`.
 - Developers must not copy or export secret payloads out of closures into unmanaged variables.
 - Scoped guard stack buffers are guaranteed to be zeroized via `secure_zero()` upon guard drop.

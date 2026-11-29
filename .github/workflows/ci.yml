@@ -1,4 +1,4 @@
-name: MemoryGuard CI & Security Invariant Pipeline
+name: guardio4 CI & Security Invariant Pipeline
 
 on:
   push:

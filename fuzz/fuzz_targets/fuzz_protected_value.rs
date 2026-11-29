@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use memory_guard::traits::ProtectedValue;
+use guardio4::traits::ProtectedValue;
 use std::num::NonZeroU32;
 
 fuzz_target!(|data: &[u8]| {

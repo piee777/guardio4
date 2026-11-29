@@ -13,12 +13,12 @@ Security updates and critical vulnerability fixes are applied to the active bran
 
 ## Reporting a Vulnerability
 
-We take the security of `MemoryGuard` and runtime process protection seriously. If you discover a security vulnerability, flaw in cryptographic implementation, or potential memory safety issue, please report it responsibly.
+We take the security of `guardio4` and runtime process protection seriously. If you discover a security vulnerability, flaw in cryptographic implementation, or potential memory safety issue, please report it responsibly.
 
 ### How to Report
 
 1. **Do not open a public GitHub issue** for vulnerabilities that have not been triaged or patched.
-2. Submit a private advisory: https://github.com/piee777/memory_guard/security/advisories/new
+2. Submit a private advisory: https://github.com/piee777/guardio4/security/advisories/new
 3. Include:
    - A detailed description of the vulnerability.
    - Proof-of-concept (PoC) code or minimal reproducible test case.

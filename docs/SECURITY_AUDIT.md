@@ -1,15 +1,15 @@
-# MemoryGuard: Comprehensive Security Audit & Architecture Review
+# guardio4: Comprehensive Security Audit & Architecture Review
 
 **Document Version**: 1.0.0  
 **Auditor**: Principal Systems Security Engineer & Rust Cryptography Specialist  
-**Target Codebase**: `MemoryGuard` (commit state at baseline upgrade phase)  
+**Target Codebase**: `guardio4` (commit state at baseline upgrade phase)  
 **Classification**: Formal Engineering Audit  
 
 ---
 
 ## 1. Executive Summary
 
-A comprehensive source code security audit of the `MemoryGuard` runtime memory obfuscation framework was conducted. The project aims to reduce the exposure of sensitive runtime variables (cryptographic keys, financial records, session tokens) in process memory through:
+A comprehensive source code security audit of the `guardio4` runtime memory obfuscation framework was conducted. The project aims to reduce the exposure of sensitive runtime variables (cryptographic keys, financial records, session tokens) in process memory through:
 - In-memory ChaCha20 encryption
 - 2-out-of-2 XOR key secret sharing
 - Hardware MMU guard pages (`mmap`, `mprotect` PROT_NONE)
@@ -111,7 +111,7 @@ The audit revealed multiple confirmed architectural vulnerabilities, cryptograph
 
 ### MG-SEC-03: Undefined Behavior via Uninitialized Padding Bytes in `#[protected]` Macro
 * **Severity**: **CRITICAL**
-* **Component**: `memory_guard_macros/src/lib.rs` & `ProtectedMemory<T>`
+* **Component**: `guardio4_macros/src/lib.rs` & `ProtectedMemory<T>`
 * **Evidence**:
   ```rust
   // Macro generates:

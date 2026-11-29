@@ -1,14 +1,22 @@
 # Changelog
 
-All notable changes to `memory_guard` are documented here. This project follows
+All notable changes to `guardio4` are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Changed
+
+- Project renamed from `memory_guard` to `guardio4`, including the `guardio4_macros`
+  companion crate, benchmark/fuzz targets, documentation, and repository URLs.
+  Existing source and documentation references now use the new name.
 
 ## [1.5.0] - 2026-11-29
 
 ### Added
 
 - `#[protected]` structs now expose `with_secret_view()` and `backend()`.
-- Public release of `memory_guard` and `memory_guard_macros` on crates.io.
+- Public release of `guardio4` and `guardio4_macros` on crates.io.
 - `CHANGELOG.md`, MSRV declaration, and a documented stability policy.
 
 ### Changed

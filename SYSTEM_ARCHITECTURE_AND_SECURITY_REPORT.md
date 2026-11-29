@@ -1,9 +1,9 @@
-# MemoryGuard: System Architecture, Threat Model & Adversarial Assessment Report
+# guardio4: System Architecture, Threat Model & Adversarial Assessment Report
 
 > Historical audit snapshot from the prototype phase. Current release status and test counts are in `README.md` and `CHANGELOG.md`; the security limitations documented here remain in force for the v1.5.0 public release.
 
 **Specification Version**: 1.5.0  
-**Target Repository**: `memory_guard` repository root (`.`)  
+**Target Repository**: `guardio4` repository root (`.`)  
 **Language**: Rust (Edition 2024, MSRV 1.87)  
 **Classification**: Defense-in-Depth Runtime Memory Protection & Obfuscation Library  
 **Project Status**: **Public Release v1.5.0 (not a certified security boundary)**  
@@ -30,13 +30,13 @@
 
 ## 1. Executive Summary & Defensible Purpose
 
-`MemoryGuard` is an open-source defense-in-depth runtime memory protection research prototype written in Rust. Its defensible engineering purpose is:
+`guardio4` is an open-source defense-in-depth runtime memory protection research prototype written in Rust. Its defensible engineering purpose is:
 
 > *"Minimize plaintext exposure windows and reduce the attack surface of sensitive runtime secrets in userspace memory during rest."*
 
 ### Backend-Aware Security Realities (What At-Rest Encryption Does and Does Not Buy)
 
-MemoryGuard provides two keystore backends with distinct threat models:
+guardio4 provides two keystore backends with distinct threat models:
 
 1. **Default Backend (`mmap + PROT_NONE`)**:
    - *Architecture*: Ciphertext resides in heap memory; split-key shares reside in a separate 3-page virtual memory region set to `PROT_NONE`.
@@ -47,7 +47,7 @@ MemoryGuard provides two keystore backends with distinct threat models:
    - *Security Boundary*: Key shares at rest cannot be read via `/proc/<pid>/mem` or `process_vm_readv` (reads fail with `EIO`). A memory reader dumping `/proc/<pid>/mem` recovers only ciphertext, without the decryption keys.
    - *Remaining Boundary*: During active execution (`with_read`), plaintext necessarily sits on the CPU stack and in registers, where it can be sampled. In-process code (e.g. ROP) can read the memory directly.
 
-**Explicit Prototype Disclaimer**: MemoryGuard is a research prototype. It does **not** provide hardware enclave guarantees (e.g. Intel SGX, AMD SEV, AWS Nitro Enclaves) and cannot prevent memory extraction by an attacker with root privilege, kernel execution, or code execution within the target process.
+**Explicit Prototype Disclaimer**: guardio4 is a research prototype. It does **not** provide hardware enclave guarantees (e.g. Intel SGX, AMD SEV, AWS Nitro Enclaves) and cannot prevent memory extraction by an attacker with root privilege, kernel execution, or code execution within the target process.
 
 ---
 
@@ -68,7 +68,7 @@ MemoryGuard provides two keystore backends with distinct threat models:
 
 ---
 
-### 2.2 What MemoryGuard Does NOT Protect Against (Explicit Non-Goals)
+### 2.2 What guardio4 Does NOT Protect Against (Explicit Non-Goals)
 
 1. **Privileged Memory Readers (Root, Kernel, Arbitrary Direct Map Readers)**:
    An attacker with root, `CAP_SYS_PTRACE`, or kernel-level control can read physical RAM directly or inspect kernel structures. Under the default backend, `/proc/<pid>/mem` bypasses `PROT_NONE`.
@@ -77,9 +77,9 @@ MemoryGuard provides two keystore backends with distinct threat models:
 3. **Transient Plaintext Exposure during Scoped Execution**:
    Plaintext *must* be reconstructed to perform computations. During the execution of `with_read` or `with_write`, plaintext exists on the CPU stack and in processor registers. Any memory dump executed during that exact window captures the plaintext secret.
 4. **Hardware and Side-Channel Attacks**:
-   MemoryGuard does not protect against cold-boot attacks (DRAM freezing), physical bus sniffers, Rowhammer, or microarchitectural speculative execution attacks (Spectre, Meltdown).
+   guardio4 does not protect against cold-boot attacks (DRAM freezing), physical bus sniffers, Rowhammer, or microarchitectural speculative execution attacks (Spectre, Meltdown).
 5. **Deliberate or Accidental Caller Exfiltration via `*val`**:
-   Because `T` implements `Copy`, a developer can write `let leaked = *val;` inside a closure, copying plaintext out of MemoryGuard's memory locking and zeroization controls. `SecretView` reduces accidental copying, but cannot stop deliberate leakage.
+   Because `T` implements `Copy`, a developer can write `let leaked = *val;` inside a closure, copying plaintext out of guardio4's memory locking and zeroization controls. `SecretView` reduces accidental copying, but cannot stop deliberate leakage.
 
 ---
 
@@ -100,8 +100,8 @@ Tests were counted directly from cargo test harnesses (`cargo test --all -- --li
 
 | Test Binary | Target Path / Binary Name | Default Features Test Count | `--features secretmem` Test Count | Difference Explanation |
 | :--- | :--- | :---: | :---: | :--- |
-| **Lib Unit Tests** | `src/lib.rs` (`memory_guard`) | 7 | 7 | Unchanged |
-| **Main Binary** | `src/main.rs` (`memory_guard`) | 0 | 0 | Binary target has no unit tests |
+| **Lib Unit Tests** | `src/lib.rs` (`guardio4`) | 7 | 7 | Unchanged |
+| **Main Binary** | `src/main.rs` (`guardio4`) | 0 | 0 | Binary target has no unit tests |
 | **Adversarial Tests** | `tests/adversarial_break_tests.rs` | 12 | 17 | **+5 tests** in `mod secretmem_experiments` testing `memfd_secret` vectors |
 | **Ciphertext Entropy** | `tests/ciphertext_entropy.rs` | 3 | 3 | Unchanged |
 | **Concurrency Audit PoCs**| `tests/concurrency_audit_pocs.rs` | 7 | 7 | Unchanged |
@@ -114,7 +114,7 @@ Tests were counted directly from cargo test harnesses (`cargo test --all -- --li
 | **Panic Resilience** | `tests/panic_resilience.rs` | 5 | 5 | Unchanged |
 | **ProtectedValue Soundness**| `tests/protected_value_soundness.rs`| 9 | 9 | Unchanged |
 | **Registry Poisoning PoC** | `tests/registry_poisoning_poc.rs` | 1 | 1 | Unchanged |
-| **Doc-Tests** | `Doc-tests memory_guard` | 12 | 12 | 12 compile-fail doc tests (macro safety) |
+| **Doc-Tests** | `Doc-tests guardio4` | 12 | 12 | 12 compile-fail doc tests (macro safety) |
 | **TOTALS** | **14 Compiled Test Binaries + Doc Tests** | **80 tests** (68 native + 12 doc) | **85 tests** (73 native + 12 doc) | **+5 tests in `secretmem_experiments`; +2 sampler tests with `test-hooks` (82/87 total)** |
 
 ---
@@ -198,11 +198,11 @@ Measured via `test_profile_with_read_latency_breakdown` in release mode on Linux
 | **ChaCha20-Poly1305 Decrypt (64B)** | `0.53 µs` | Pure Rust Poly1305 verification & decrypt |
 | **ChaCha20-Poly1305 Encrypt (64B)** | `1.04 µs` | Pure Rust AEAD authenticated encryption |
 | **Double mprotect Lift & Reseal** | `2.30 µs` | Mutex lock + double syscall (`PROT_RW` $\leftrightarrow$ `PROT_NONE`) |
-| **MemoryGuard Scoped Read (Optimized)** | **`3.66 µs`** | Atomic acquire check + lift + decrypt + tag verify + scrub + reseal |
-| **MemoryGuard Scoped Read (Legacy VFS)** | `41.06 µs` | Legacy path: synchronous `/proc/self/status` VFS reads dominated latency (~82%) |
-| **MemoryGuard Container Creation** | `31.97 µs` | 3-page `mmap` + `mlock` + CSPRNG entropy + AEAD encrypt + registry insert |
-| **MemoryGuard Scoped Write** | `54.63 µs` | Decrypt + mutate + key derivation + AEAD re-encrypt + keystore update + reseal |
-| **MemoryGuard Ciphertext Rotation** | `71.43 µs` | Full dynamic re-keying & authenticated re-encryption |
+| **guardio4 Scoped Read (Optimized)** | **`3.66 µs`** | Atomic acquire check + lift + decrypt + tag verify + scrub + reseal |
+| **guardio4 Scoped Read (Legacy VFS)** | `41.06 µs` | Legacy path: synchronous `/proc/self/status` VFS reads dominated latency (~82%) |
+| **guardio4 Container Creation** | `31.97 µs` | 3-page `mmap` + `mlock` + CSPRNG entropy + AEAD encrypt + registry insert |
+| **guardio4 Scoped Write** | `54.63 µs` | Decrypt + mutate + key derivation + AEAD re-encrypt + keystore update + reseal |
+| **guardio4 Ciphertext Rotation** | `71.43 µs` | Full dynamic re-keying & authenticated re-encryption |
 
 ---
 
@@ -234,7 +234,7 @@ let strict_container = secret.protect_with_policy(LockPolicy::RequireSecretMem)?
 3. **Host Availability `[MEASURED on this host (kernel 7.2.7-1-cachyos)]`**: `memfd_secret` syscall 447 succeeded out-of-the-box without custom boot parameters.
 4. **`RLIMIT_MEMLOCK` Consumption `[MEASURED on this host]`**:
    - `ulimit -l` reports `8192` KB (8 MB locked memory limit per user process).
-   - `[MEASURED]`: When allocations exceed `RLIMIT_MEMLOCK`, the page fault handler fails to allocate locked secret memory. MemoryGuard intercepts this via safe pre-faulting and returns `MemoryAllocationFailure`.
+   - `[MEASURED]`: When allocations exceed `RLIMIT_MEMLOCK`, the page fault handler fails to allocate locked secret memory. guardio4 intercepts this via safe pre-faulting and returns `MemoryAllocationFailure`.
 5. **Docker / Kubernetes Seccomp `[FROM DOCKER DOCS, NOT TESTED HERE]`**: Docker default Seccomp profiles historically blocked newer syscalls including 447 unless explicitly allowed in the Seccomp JSON profile.
 6. **CRIU Incompatibility `[FROM KERNEL DOCS, NOT TESTED HERE]`**: `memfd_secret` mappings cannot be dumped or restored by CRIU process checkpointing tools.
 

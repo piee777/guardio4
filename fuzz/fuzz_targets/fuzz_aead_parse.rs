@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use memory_guard::crypto::{AeadEngine, ReconstructedKey, KEY_SIZE, NONCE_SIZE};
+use guardio4::crypto::{AeadEngine, ReconstructedKey, KEY_SIZE, NONCE_SIZE};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < KEY_SIZE * 2 + NONCE_SIZE {

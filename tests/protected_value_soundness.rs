@@ -1,4 +1,4 @@
-use memory_guard::*;
+use guardio4::*;
 use std::num::NonZeroU32;
 
 #[test]

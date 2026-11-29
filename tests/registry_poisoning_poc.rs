@@ -1,4 +1,4 @@
-use memory_guard::*;
+use guardio4::*;
 
 #[test]
 fn test_registry_mutex_poisoning_resilience() {
@@ -11,7 +11,7 @@ fn test_registry_mutex_poisoning_resilience() {
 
     // 1. Simulate a panic occurring inside an active container's purge callback
     let _ = std::panic::catch_unwind(|| {
-        let _ = memory_guard::_internal::registry::register_active_container(Box::new(|| {
+        let _ = guardio4::_internal::registry::register_active_container(Box::new(|| {
             panic!("Critical panic inside purge callback while holding registry lock");
         }));
         purge_all_active_containers();

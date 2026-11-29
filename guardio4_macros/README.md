@@ -1,13 +1,13 @@
-# memory_guard_macros
+# guardio4_macros
 
 Compile-time validation and container-generation macros for
-[`memory_guard`](https://crates.io/crates/memory_guard).
+[`guardio4`](https://crates.io/crates/guardio4).
 
-Most users should depend on `memory_guard` directly; the derive and attribute macros
+Most users should depend on `guardio4` directly; the derive and attribute macros
 are re-exported there.
 
 ```rust
-use memory_guard::*;
+use guardio4::*;
 
 #[protected]
 pub struct VaultRecord {
@@ -20,5 +20,5 @@ pub struct VaultRecord {
 `#[protected]` rejects generic structs, references, raw pointers, trait objects,
 function pointers, and structs with uninitialized padding bytes at compile time.
 
-See the [main crate documentation](https://docs.rs/memory_guard) for the threat model
+See the [main crate documentation](https://docs.rs/guardio4) for the threat model
 and supported guarantees.

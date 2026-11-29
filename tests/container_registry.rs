@@ -1,4 +1,4 @@
-use memory_guard::*;
+use guardio4::*;
 use std::sync::Mutex;
 
 static REGISTRY_TEST_MUTEX: Mutex<()> = Mutex::new(());

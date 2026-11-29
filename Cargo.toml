@@ -1,10 +1,10 @@
 [package]
-name = "memory_guard"
+name = "guardio4"
 version = "1.5.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Defense-in-depth runtime memory obfuscation with AEAD-encrypted containers"
-repository = "https://github.com/piee777/memory_guard"
+repository = "https://github.com/piee777/guardio4"
 readme = "README.md"
 rust-version = "1.87"
 keywords = ["memory", "security", "encryption", "obfuscation"]
@@ -22,7 +22,7 @@ test-hooks = []
 chacha20poly1305 = "0.11.0"
 getrandom = "0.4.3"
 libc = "0.2"
-memory_guard_macros = { version = "1.5.0", path = "memory_guard_macros" }
+guardio4_macros = { version = "1.5.0", path = "guardio4_macros" }
 subtle = "2.6.1"
 zeroize = { version = "1.9.1", features = ["derive"] }
 
@@ -39,5 +39,5 @@ windows-sys = { version = "0.59", features = [
 criterion = "0.8.2"
 
 [[bench]]
-name = "memory_guard_benchmarks"
+name = "guardio4_benchmarks"
 harness = false

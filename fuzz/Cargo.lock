@@ -177,27 +177,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "memory_guard"
+name = "guardio4"
 version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom",
  "libc",
- "memory_guard_macros",
+ "guardio4_macros",
  "subtle",
  "zeroize",
 ]
 
 [[package]]
-name = "memory_guard-fuzz"
+name = "guardio4-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "memory_guard",
+ "guardio4",
 ]
 
 [[package]]
-name = "memory_guard_macros"
+name = "guardio4_macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",

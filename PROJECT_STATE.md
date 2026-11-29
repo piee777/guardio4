@@ -1,4 +1,4 @@
-# MemoryGuard: Project Architecture & Session Handover State
+# guardio4: Project Architecture & Session Handover State
 
 **Status**: Public Release v1.5.0 (defense-in-depth library; see documented threat model)  
 **Language**: Rust (Edition 2024, MSRV 1.87)  
@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary & Defensible Purpose
 
-`MemoryGuard` is a publicly released runtime memory protection library engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables in process memory. Its documented threat-model limits still apply.
+`guardio4` is a publicly released runtime memory protection library engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables in process memory. Its documented threat-model limits still apply.
 
 Instead of keeping secrets in plaintext in ordinary heap or stack allocations, variables reside as **ephemeral ChaCha20-Poly1305 AEAD ciphertext** bound to container identities via associated data. Encryption keys are split into independent **2-out-of-2 XOR shares** stored inside **hardware MMU `PROT_NONE` guard pages**. Plaintext is transiently decrypted only during the strict lexical scope of RAII guards or scoped closures, followed by immediate zeroization via `zeroize`.
 

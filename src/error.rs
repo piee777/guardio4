@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// Structured taxonomy of security and operational errors in MemoryGuard.
+/// Structured taxonomy of security and operational errors in guardio4.
 ///
 /// Error messages never contain cryptographic keys, plaintext, or sensitive data.
 #[derive(Debug, PartialEq, Eq, Clone)]

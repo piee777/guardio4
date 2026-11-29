@@ -1,4 +1,4 @@
-use memory_guard::*;
+use guardio4::*;
 use std::collections::HashSet;
 
 fn count_bit_differences(a: &[u8], b: &[u8]) -> usize {

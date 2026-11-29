@@ -1,14 +1,14 @@
-# MemoryGuard 🛡️
+# guardio4 🛡️
 
 **Runtime Memory Protection & Obfuscation Research Prototype in Rust**
 
-> **Status — v1.5.0 public release.** MemoryGuard is a defense-in-depth memory-obfuscation library published for public use and evaluation. It is **not a certified security boundary** and does not provide hardware-enclave attestation or kernel-level isolation. Review the threat-model limits below before adopting it.
+> **Status — v1.5.0 public release.** guardio4 is a defense-in-depth memory-obfuscation library published for public use and evaluation. It is **not a certified security boundary** and does not provide hardware-enclave attestation or kernel-level isolation. Review the threat-model limits below before adopting it.
 
 ---
 
-## 1. Threat Model & Security Boundaries (What MemoryGuard CANNOT Protect Against)
+## 1. Threat Model & Security Boundaries (What guardio4 CANNOT Protect Against)
 
-Before considering MemoryGuard, understand what userspace runtime memory protection **cannot** defend against:
+Before considering guardio4, understand what userspace runtime memory protection **cannot** defend against:
 
 1. **Privileged Memory Readers (Root, Kernel, Arbitrary Direct Map Readers)**:
    An attacker with root, `CAP_SYS_PTRACE`, or kernel execution can inspect physical RAM directly, modify page tables, or read `/proc/<pid>/mem`. Userspace memory encryption cannot defend against a compromised kernel or root user.
@@ -19,20 +19,20 @@ Before considering MemoryGuard, understand what userspace runtime memory protect
 4. **In-Process Arbitrary Code Execution (ROP / Shellcode)**:
    If an attacker achieves arbitrary code execution inside the process, they possess the process's own credentials and can invoke `mprotect` directly on the payload address, read `/proc/self/mem`, or call `with_read`.
 5. **Caller Leaks & the `Copy` Escape Hazard (RSK-01)**:
-   Because `ProtectedValue` requires `Copy`, calling `let leaked = *val;` inside `with_read(|val| ...)` silently copies plaintext out of MemoryGuard's memory locking and zeroization controls. `with_secret_view` reduces accidental copying, but cannot stop deliberate leakage.
+   Because `ProtectedValue` requires `Copy`, calling `let leaked = *val;` inside `with_read(|val| ...)` silently copies plaintext out of guardio4's memory locking and zeroization controls. `with_secret_view` reduces accidental copying, but cannot stop deliberate leakage.
 6. **Hardware & Side-Channel Attacks**:
-   MemoryGuard does not protect against cold-boot DRAM freezing, physical bus interposers, Rowhammer, or microarchitectural speculative execution attacks (Spectre, Meltdown).
+   guardio4 does not protect against cold-boot DRAM freezing, physical bus interposers, Rowhammer, or microarchitectural speculative execution attacks (Spectre, Meltdown).
 7. **OS-Specific Platform Bypasses & Limitations (Windows & Apple macOS)**:
    - **Windows Crash/MiniDump Exclusion**: Windows lacks a direct per-page memory masking syscall analogous to Linux `MADV_DONTDUMP`. While `VirtualLock` pins pages in the working set, unhandled crash dumps (`MiniDumpWriteDump` without custom exclusion filter callbacks) can capture keystore pages.
    - **Windows Process Introspection**: Callers holding `PROCESS_VM_READ` or `SeDebugPrivilege` can read memory via `ReadProcessMemory`, bypassing userspace page protections.
-   - **macOS `MADV_NOCORE` Support**: macOS does not support Linux `MADV_DONTDUMP`. MemoryGuard requests `madvise(..., MADV_NOCORE)` on Apple Darwin; however, full-system core dumps or diagnostic reports under disabled SIP can still capture userspace RAM.
-   - **`memfd_secret` Exclusivity**: Kernel direct-map removal (`memfd_secret`) is Linux-exclusive (Linux kernel >= 5.14). On Windows and macOS, MemoryGuard operates strictly on the hardware MMU `VirtualProtect`/`mprotect` guarded architecture; setting `LockPolicy::RequireSecretMem` on Windows or macOS strictly returns `Err(SecurityError::UnsupportedPlatform("memfd_secret is only available on Linux"))`.
+   - **macOS `MADV_NOCORE` Support**: macOS does not support Linux `MADV_DONTDUMP`. guardio4 requests `madvise(..., MADV_NOCORE)` on Apple Darwin; however, full-system core dumps or diagnostic reports under disabled SIP can still capture userspace RAM.
+   - **`memfd_secret` Exclusivity**: Kernel direct-map removal (`memfd_secret`) is Linux-exclusive (Linux kernel >= 5.14). On Windows and macOS, guardio4 operates strictly on the hardware MMU `VirtualProtect`/`mprotect` guarded architecture; setting `LockPolicy::RequireSecretMem` on Windows or macOS strictly returns `Err(SecurityError::UnsupportedPlatform("memfd_secret is only available on Linux"))`.
 
 ---
 
-## 2. What MemoryGuard DOES Provide (Defensible Purpose)
+## 2. What guardio4 DOES Provide (Defensible Purpose)
 
-MemoryGuard is engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables during rest:
+guardio4 is engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables during rest:
 
 - **At-Rest AEAD Ciphertext**: Sensitive data resides exclusively as ChaCha20-Poly1305 ciphertext authenticated with a 128-bit Poly1305 tag and bound to container registration IDs via Associated Data (AAD).
 - **Transient Scoped Reconstruction**: Plaintext is reconstructed only for the microsecond duration of a closure (`with_read`, `with_secret_view`), followed by volatile zeroization (`zeroize`).
@@ -44,7 +44,7 @@ MemoryGuard is engineered to **minimize plaintext exposure windows and reduce th
 
 ## 3. Dual Keystore Backends: `mmap` vs `memfd_secret`
 
-MemoryGuard provides two keystore backends with distinct OS guarantees:
+guardio4 provides two keystore backends with distinct OS guarantees:
 
 | Security Vector | Default Backend (`mmap + PROT_NONE`) | Experimental Backend (`memfd_secret(2)`) |
 | :--- | :--- | :--- |
@@ -61,7 +61,7 @@ MemoryGuard provides two keystore backends with distinct OS guarantees:
 
 ### Cross-Platform Architecture: Platform Abstraction Layer (PAL)
 
-MemoryGuard enforces its memory protection invariants across platforms through the internal `PlatformMemoryBackend` trait:
+guardio4 enforces its memory protection invariants across platforms through the internal `PlatformMemoryBackend` trait:
 
 | Subsystem Contract | Linux (`linux.rs`) | Apple macOS (`macos.rs`) | Microsoft Windows (`windows.rs`) |
 | :--- | :--- | :--- | :--- |
@@ -89,11 +89,11 @@ MemoryGuard enforces its memory protection invariants across platforms through t
 | **ChaCha20-Poly1305 Decrypt (64B)** | `0.53 µs` | Pure Rust Poly1305 verification & decrypt |
 | **ChaCha20-Poly1305 Encrypt (64B)** | `1.04 µs` | Pure Rust AEAD authenticated encryption |
 | **Double mprotect Lift & Reseal** | `2.30 µs` | Mutex lock + double syscall (`PROT_RW` $\leftrightarrow$ `PROT_NONE`) |
-| **MemoryGuard Scoped Read (Optimized)** | **`3.66 µs`** | Atomic acquire check + lift + decrypt + tag verify + scrub + reseal |
-| **MemoryGuard Scoped Read (Legacy VFS)** | `41.06 µs` | Legacy path: synchronous `/proc/self/status` VFS reads dominated latency (~82%) |
-| **MemoryGuard Container Creation** | `31.97 µs` | 3-page `mmap` + `mlock` + CSPRNG entropy + AEAD encrypt + registry insert |
-| **MemoryGuard Scoped Write** | `54.63 µs` | Decrypt + mutate + key derivation + AEAD re-encrypt + keystore update + reseal |
-| **MemoryGuard Ciphertext Rotation** | `71.43 µs` | Full dynamic re-keying & authenticated re-encryption |
+| **guardio4 Scoped Read (Optimized)** | **`3.66 µs`** | Atomic acquire check + lift + decrypt + tag verify + scrub + reseal |
+| **guardio4 Scoped Read (Legacy VFS)** | `41.06 µs` | Legacy path: synchronous `/proc/self/status` VFS reads dominated latency (~82%) |
+| **guardio4 Container Creation** | `31.97 µs` | 3-page `mmap` + `mlock` + CSPRNG entropy + AEAD encrypt + registry insert |
+| **guardio4 Scoped Write** | `54.63 µs` | Decrypt + mutate + key derivation + AEAD re-encrypt + keystore update + reseal |
+| **guardio4 Ciphertext Rotation** | `71.43 µs` | Full dynamic re-keying & authenticated re-encryption |
 
 ---
 
@@ -111,7 +111,7 @@ MemoryGuard enforces its memory protection invariants across platforms through t
 
 ## 6. Release & Support
 
-- **Crates**: [`memory_guard`](https://crates.io/crates/memory_guard) and [`memory_guard_macros`](https://crates.io/crates/memory_guard_macros) at version `1.5.0`.
+- **Crates**: [`guardio4`](https://crates.io/crates/guardio4) and [`guardio4_macros`](https://crates.io/crates/guardio4_macros) at version `1.5.0`.
 - **Versioning**: Semantic Versioning. Public top-level re-exports are covered by the `1.x` stability policy; items under the doc-hidden `_internal` namespace are not.
 - **MSRV**: Rust `1.87`.
 - **Changelog**: [`CHANGELOG.md`](CHANGELOG.md).
@@ -123,7 +123,7 @@ MemoryGuard enforces its memory protection invariants across platforms through t
 ## 7. Usage Guide
 
 ```rust
-use memory_guard::*;
+use guardio4::*;
 
 // 1. Statically validated POD struct with zero padding bytes
 #[protected]

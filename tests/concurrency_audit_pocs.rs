@@ -1,5 +1,5 @@
-use memory_guard::_internal::registry;
-use memory_guard::*;
+use guardio4::_internal::registry;
+use guardio4::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
@@ -217,7 +217,7 @@ fn test_linearizability_read_reconstructed_key_purge_interleaving() {
 
     // Set up a 2-party barrier to force deterministic interleaving
     let interleaving_barrier = Arc::new(Barrier::new(2));
-    memory_guard::_internal::container::set_test_read_interleaving_barrier(Some(Arc::clone(
+    guardio4::_internal::container::set_test_read_interleaving_barrier(Some(Arc::clone(
         &interleaving_barrier,
     )));
 
@@ -267,7 +267,7 @@ fn test_linearizability_read_reconstructed_key_purge_interleaving() {
     );
 
     // Clean up test barrier
-    memory_guard::_internal::container::set_test_read_interleaving_barrier(None);
+    guardio4::_internal::container::set_test_read_interleaving_barrier(None);
     AntiDebug::reset_emergency_state();
     registry::reset_emergency_purge_state();
 }
@@ -286,7 +286,7 @@ fn test_toctou_post_barrier_handoff_window() {
     let container = Arc::new(secret.protect().expect("Protect failed"));
 
     let handoff_barrier = Arc::new(Barrier::new(2));
-    memory_guard::_internal::container::set_test_post_check_handoff_barrier(Some(Arc::clone(
+    guardio4::_internal::container::set_test_post_check_handoff_barrier(Some(Arc::clone(
         &handoff_barrier,
     )));
 
@@ -320,10 +320,10 @@ fn test_toctou_post_barrier_handoff_window() {
     // Guarantee A: Admission Revocation (no NEW reader can pass admission after Purge linearizes)
     // vs
     // Guarantee B: Synchronous Non-Disclosure (no reader can return plaintext after Purge returns).
-    // MemoryGuard guarantees A, but NOT B without risking debugger-freeze deadlock.
+    // guardio4 guarantees A, but NOT B without risking debugger-freeze deadlock.
     assert_eq!(read_result.unwrap(), 0x8877_6655_4433_2211);
 
-    memory_guard::_internal::container::set_test_post_check_handoff_barrier(None);
+    guardio4::_internal::container::set_test_post_check_handoff_barrier(None);
     AntiDebug::reset_emergency_state();
     registry::reset_emergency_purge_state();
 }

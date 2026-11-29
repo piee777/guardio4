@@ -56,7 +56,7 @@ unsafe impl Sync for ShieldedKeyStore {}
 
 impl ShieldedKeyStore {
     /// Total storage size inside the payload page for key shares and nonce:
-    /// Share A (32) + Share B (32) + Nonce (12) = 76 bytes.
+    /// Share A (32 bytes) + Share B (32 bytes) + Nonce (12 bytes = 96 bits) = 76 bytes.
     pub const PAYLOAD_DATA_LEN: usize = KEY_SIZE + KEY_SIZE + NONCE_SIZE;
 
     /// Constructs a new shielded keystore with automatic backend selection.

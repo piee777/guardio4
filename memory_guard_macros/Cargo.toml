@@ -5,7 +5,10 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Compile-time memory safety and layout validation procedural macros for MemoryGuard"
 repository = "https://github.com/piee777/memory_guard"
-publish = false
+readme = "README.md"
+rust-version = "1.85"
+keywords = ["memory", "security", "macros", "layout"]
+categories = ["cryptography", "development-tools::procedural-macro-helpers"]
 
 [lib]
 proc-macro = true

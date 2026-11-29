@@ -1,7 +1,7 @@
 # MemoryGuard: Project Architecture & Session Handover State
 
-**Status**: Research Prototype (Explicitly NOT Production-Ready)  
-**Language**: Rust (Edition 2024, compatible with Rust 1.85+)  
+**Status**: Public Release v1.5.0 (defense-in-depth library; see documented threat model)  
+**Language**: Rust (Edition 2024, MSRV 1.87)  
 **Location**: repository root (`.`)  
 **Test Suite**: 79/79 tests passed default (67 native + 12 compile-fail doctests); 84/84 with `--features secretmem` (72 native + 12 doctests); 83/83 with `--features test-hooks` (71 native + 12 doctests); 88/88 with `--features secretmem,test-hooks` (76 native + 12 doctests). The opt-in `test-hooks` feature contains the reconstructed-key instrumentation used only by the in-flight sampler tests and must never be enabled in production. Clippy `-D warnings` clean; zero compiler warnings; rustfmt compliant; cargo-deny clean.
 
@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary & Defensible Purpose
 
-`MemoryGuard` is a runtime memory protection research prototype engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables in process memory.
+`MemoryGuard` is a publicly released runtime memory protection library engineered to **minimize plaintext exposure windows and reduce the attack surface** of sensitive runtime variables in process memory. Its documented threat-model limits still apply.
 
 Instead of keeping secrets in plaintext in ordinary heap or stack allocations, variables reside as **ephemeral ChaCha20-Poly1305 AEAD ciphertext** bound to container identities via associated data. Encryption keys are split into independent **2-out-of-2 XOR shares** stored inside **hardware MMU `PROT_NONE` guard pages**. Plaintext is transiently decrypted only during the strict lexical scope of RAII guards or scoped closures, followed by immediate zeroization via `zeroize`.
 

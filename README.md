@@ -2,7 +2,7 @@
 
 **Runtime Memory Protection & Obfuscation Research Prototype in Rust**
 
-> **Project status — research preview.** MemoryGuard is an experimental, defense-in-depth library released for research and evaluation. It is **not production-ready** and should not be used as a primary security boundary. It provides userspace memory-obfuscation primitives, not hardware-enclave attestation or kernel-level isolation.
+> **Status — v1.5.0 public release.** MemoryGuard is a defense-in-depth memory-obfuscation library published for public use and evaluation. It is **not a certified security boundary** and does not provide hardware-enclave attestation or kernel-level isolation. Review the threat-model limits below before adopting it.
 
 ---
 
@@ -109,7 +109,18 @@ MemoryGuard enforces its memory protection invariants across platforms through t
 
 ---
 
-## 6. Usage Guide
+## 6. Release & Support
+
+- **Crates**: [`memory_guard`](https://crates.io/crates/memory_guard) and [`memory_guard_macros`](https://crates.io/crates/memory_guard_macros) at version `1.5.0`.
+- **Versioning**: Semantic Versioning. Public top-level re-exports are covered by the `1.x` stability policy; items under the doc-hidden `_internal` namespace are not.
+- **MSRV**: Rust `1.87`.
+- **Changelog**: [`CHANGELOG.md`](CHANGELOG.md).
+- **Security reports**: see [`SECURITY.md`](SECURITY.md) and use a private GitHub security advisory.
+- **Historical audits**: reports in `docs/` and `SYSTEM_ARCHITECTURE_AND_SECURITY_REPORT.md` are preserved as prototype-phase evidence; their documented limitations still apply to this release.
+
+---
+
+## 7. Usage Guide
 
 ```rust
 use memory_guard::*;
@@ -156,7 +167,7 @@ fn main() -> Result<(), SecurityError> {
 
 ---
 
-## 7. Recommended Deployment Checklist
+## 8. Recommended Deployment Checklist
 
 1. **Dedicated Service UID**: Run the process under an isolated service user account. Other user processes on the host cannot open `/proc/<pid>/mem` or call `process_vm_readv` across UID boundaries.
 2. **Process Hardening (`harden_process()`)**: Invoke `harden_process()` immediately at application startup. Sets `PR_SET_DUMPABLE = 0`, preventing same-UID processes and parents from opening `/proc/<pid>/mem` (`EACCES`) and disabling core dumps.

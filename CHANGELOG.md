@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to `memory_guard` are documented here. This project follows
+[Semantic Versioning](https://semver.org/).
+
+## [1.5.0] - 2026-11-29
+
+### Added
+
+- `#[protected]` structs now expose `with_secret_view()` and `backend()`.
+- Public release of `memory_guard` and `memory_guard_macros` on crates.io.
+- `CHANGELOG.md`, MSRV declaration, and a documented stability policy.
+
+### Changed
+
+- Version aligned to `1.5.0` across both crates.
+- Internal modules are exposed only through the doc-hidden `_internal` namespace;
+  the supported public API is the top-level re-exports.
+- README status updated from research preview to public release, with the
+  documented threat-model limitations retained.
+
+### Fixed
+
+- Test hooks are now gated so the default build contains no reconstructed-key
+  instrumentation.
+- Interleaving purge tests moved to an isolated integration-test binary, removing
+  flaky cross-test interference under `--features test-hooks`.
+- Rustfmt and stale test-count documentation.
+
+### Known limitations
+
+This release is a defense-in-depth userspace obfuscation library, not a certified
+security boundary. See `README.md` section 1 and `docs/THREAT_MODEL.md` for the
+full list of non-goals and bypasses.

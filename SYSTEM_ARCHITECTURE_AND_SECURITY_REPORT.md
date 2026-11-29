@@ -1,11 +1,13 @@
 # MemoryGuard: System Architecture, Threat Model & Adversarial Assessment Report
 
+> Historical audit snapshot from the prototype phase. Current release status and test counts are in `README.md` and `CHANGELOG.md`; the security limitations documented here remain in force for the v1.5.0 public release.
+
 **Specification Version**: 1.5.0  
 **Target Repository**: `memory_guard` repository root (`.`)  
-**Language**: Rust (Edition 2024, compatible with Rust 1.85+)  
-**Classification**: Defense-in-Depth Runtime Memory Protection & Obfuscation Research Prototype  
-**Project Status**: **Research Prototype (Explicitly NOT Production-Ready)**  
-**Verified Test Suite**: 68 native tests (73 with `--features secretmem`) + 12 compile-fail doc tests across 14 test binaries (80–85 tests total, 100% passing). The opt-in `test-hooks` feature adds the 2 in-flight sampler tests (70/75 native; 82–87 tests total) and must never be enabled in production.  
+**Language**: Rust (Edition 2024, MSRV 1.87)  
+**Classification**: Defense-in-Depth Runtime Memory Protection & Obfuscation Library  
+**Project Status**: **Public Release v1.5.0 (not a certified security boundary)**  
+**Verified Test Suite**: 67 native tests (72 with `--features secretmem`) + 12 compile-fail doc tests across 14 test binaries (79–84 tests total, 100% passing). The opt-in `test-hooks` feature adds 4 tests (71/76 native; 83–88 tests total) and must never be enabled in production.  
 **Dynamic Checks**: Clippy `-D warnings` clean; cargo-deny compliant; AddressSanitizer (ASan) passing; Miri passing on pure-Rust representation invariants.
 
 ---

@@ -3,10 +3,12 @@ name = "memory_guard"
 version = "1.5.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Runtime Memory Obfuscation & Protection Research Prototype"
+description = "Defense-in-depth runtime memory obfuscation with AEAD-encrypted containers"
 repository = "https://github.com/piee777/memory_guard"
 readme = "README.md"
-publish = false
+rust-version = "1.87"
+keywords = ["memory", "security", "encryption", "obfuscation"]
+categories = ["cryptography", "memory-management"]
 
 [features]
 default = []

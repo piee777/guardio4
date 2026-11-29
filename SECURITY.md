@@ -6,7 +6,8 @@ Security updates and critical vulnerability fixes are applied to the active bran
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
+| 1.5.x   | :white_check_mark: |
+| < 1.0   | :x:                |
 
 ---
 
@@ -17,7 +18,7 @@ We take the security of `MemoryGuard` and runtime process protection seriously. 
 ### How to Report
 
 1. **Do not open a public GitHub issue** for vulnerabilities that have not been triaged or patched.
-2. Email the maintainer directly or submit a private security advisory through the repository platform.
+2. Submit a private advisory: https://github.com/piee777/memory_guard/security/advisories/new
 3. Include:
    - A detailed description of the vulnerability.
    - Proof-of-concept (PoC) code or minimal reproducible test case.

@@ -99,7 +99,10 @@ unsafe impl Sync for ShieldedKeyStore {}
 ///    in a leaf `extern "C"` function holding only `Copy` locals, and the jump
 ///    target lives in a frame whose only locals are `Copy`.
 /// 3. The process-wide handler installation window is serialized by
-///    `HANDLER_LOCK`, which is acquired outside the setjmp/longjmp region.
+///    `HANDLER_LOCK`, which is acquired outside the setjmp/longjmp region, and
+///    the previous disposition is published before our handler is installed so
+///    there is never a window where the handler is live but the disposition it
+///    chains to is stale.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
 mod prefault {
     use std::cell::Cell;
@@ -138,6 +141,10 @@ mod prefault {
         info: *mut libc::siginfo_t,
         ucontext: *mut c_void,
     ) {
+        // Acquire loads, paired with the Release stores in `prefault`: the
+        // handler must never observe a disposition that was published after it
+        // was installed. Both values are published before `sigaction` installs
+        // this handler, so either load sees the pre-install snapshot.
         let old = OLD_HANDLER.load(Ordering::Acquire);
         let flags = OLD_FLAGS.load(Ordering::Acquire);
         unsafe {
@@ -224,6 +231,13 @@ mod prefault {
         // skipped by siglongjmp.
         let _lock = HANDLER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
 
+        prefault_locked(ptr, len)
+    }
+
+    /// Body of [`prefault`] with [`HANDLER_LOCK`] already held. Split out so
+    /// the restore-path test can drive two sequential calls while excluding any
+    /// concurrent prefault from observing or disturbing the sentinel handler.
+    fn prefault_locked(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
         // Force TLS initialization before the handler can observe it.
         JMP_PTR.with(|_| ());
         FAULT_RANGE.with(|_| ());
@@ -234,27 +248,71 @@ mod prefault {
             JMP_PTR.with(|c| c.set(jmp_buf as usize));
             FAULT_RANGE.with(|c| c.set((ptr as usize, ptr as usize + len)));
 
+            // Snapshot the currently published chain target. It is restored
+            // once our handler has been uninstalled so repeated prefault calls
+            // are observationally pure (see the restore path below).
+            let prev_old_handler = OLD_HANDLER.load(Ordering::Acquire);
+            let prev_old_flags = OLD_FLAGS.load(Ordering::Acquire);
+
             let mut sa: libc::sigaction = std::mem::zeroed();
-            let mut old_sa: libc::sigaction = std::mem::zeroed();
             sa.sa_sigaction = sigbus_handler as *const () as usize;
             libc::sigemptyset(&mut sa.sa_mask);
             sa.sa_flags = libc::SA_SIGINFO;
 
-            if libc::sigaction(libc::SIGBUS, &sa, &mut old_sa) != 0 {
+            // Read the disposition we are about to replace and publish it
+            // *before* installing our handler. `sigaction` reports the previous
+            // disposition only as a side effect of installation, so installing
+            // first would leave a window in which our handler is already live
+            // while `OLD_HANDLER`/`OLD_FLAGS` still hold a previous prefault's
+            // values. An unrelated SIGBUS on another thread in that window would
+            // be chained to the wrong disposition (or to `SIG_DFL`, silently
+            // overriding a real host handler). Publishing first makes the
+            // half-installed state impossible: whenever our handler can run,
+            // the previous disposition it chains to is already visible.
+            let mut old_sa: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGBUS, std::ptr::null(), &mut old_sa) != 0 {
+                JMP_PTR.with(|c| c.set(0));
+                FAULT_RANGE.with(|c| c.set((0, 0)));
+                return Err(SecurityError::MemoryAllocationFailure(
+                    "Failed to read current SIGBUS disposition for memfd_secret pre-fault".into(),
+                ));
+            }
+            OLD_HANDLER.store(old_sa.sa_sigaction, Ordering::Release);
+            OLD_FLAGS.store(old_sa.sa_flags, Ordering::Release);
+
+            if libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut()) != 0 {
+                // The live disposition was never changed by us, so put the
+                // published chain target back exactly as we found it.
+                OLD_HANDLER.store(prev_old_handler, Ordering::Release);
+                OLD_FLAGS.store(prev_old_flags, Ordering::Release);
                 JMP_PTR.with(|c| c.set(0));
                 FAULT_RANGE.with(|c| c.set((0, 0)));
                 return Err(SecurityError::MemoryAllocationFailure(
                     "Failed to install SIGBUS handler for memfd_secret pre-fault".into(),
                 ));
             }
-            OLD_HANDLER.store(old_sa.sa_sigaction, Ordering::Release);
-            OLD_FLAGS.store(old_sa.sa_flags, Ordering::Release);
 
             let failed = setjmp_and_touch(ptr, len, jmp_buf);
 
-            libc::sigaction(libc::SIGBUS, &old_sa, std::ptr::null_mut());
+            // Restore live disposition first: after this call no new fault is
+            // routed to our handler. Only then is it safe to restore the
+            // published chain target.
+            let restored = libc::sigaction(libc::SIGBUS, &old_sa, std::ptr::null_mut()) == 0;
             JMP_PTR.with(|c| c.set(0));
             FAULT_RANGE.with(|c| c.set((0, 0)));
+
+            if !restored {
+                // Our handler is still installed. Resetting OLD_* here would
+                // recreate the half-installed state (live handler, stale chain
+                // target), so keep the correct target and fail closed.
+                return Err(SecurityError::MemoryAllocationFailure(
+                    "Failed to restore previous SIGBUS disposition after memfd_secret pre-fault"
+                        .into(),
+                ));
+            }
+
+            OLD_HANDLER.store(prev_old_handler, Ordering::Release);
+            OLD_FLAGS.store(prev_old_flags, Ordering::Release);
             failed
         };
 
@@ -264,6 +322,116 @@ mod prefault {
             ))
         } else {
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        extern "C" fn sentinel_sigbus_handler(
+            _sig: libc::c_int,
+            _info: *mut libc::siginfo_t,
+            _ctx: *mut c_void,
+        ) {
+        }
+
+        fn read_sigbus_disposition() -> libc::sigaction {
+            let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
+            let rc = unsafe { libc::sigaction(libc::SIGBUS, std::ptr::null(), &mut sa) };
+            assert_eq!(
+                rc,
+                0,
+                "sigaction(SIGBUS, NULL, &sa) failed: {}",
+                std::io::Error::last_os_error()
+            );
+            sa
+        }
+
+        /// Installs a distinct sentinel handler so the assertions can tell a
+        /// restored disposition apart from the static's initial `SIG_DFL`.
+        fn install_sentinel() -> libc::sigaction {
+            let mut sentinel: libc::sigaction = unsafe { std::mem::zeroed() };
+            sentinel.sa_sigaction = sentinel_sigbus_handler as *const () as usize;
+            sentinel.sa_flags = libc::SA_SIGINFO;
+            unsafe { libc::sigemptyset(&mut sentinel.sa_mask) };
+
+            let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+            let rc = unsafe { libc::sigaction(libc::SIGBUS, &sentinel, &mut previous) };
+            assert_eq!(
+                rc,
+                0,
+                "installing sentinel SIGBUS handler failed: {}",
+                std::io::Error::last_os_error()
+            );
+            previous
+        }
+
+        /// A normal anonymous page is enough: the test validates handler
+        /// install/restore bookkeeping, not the secretmem fault path.
+        #[test]
+        fn prefault_twice_restores_live_disposition_and_chain_state() {
+            let len = crate::platform::get_system_page_size();
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(
+                ptr,
+                libc::MAP_FAILED,
+                "mmap failed: {}",
+                std::io::Error::last_os_error()
+            );
+
+            // Hold the same lock `prefault` uses so no concurrent library
+            // prefault can install/restore the handler between our assertions.
+            let _lock = HANDLER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+            let process_original = install_sentinel();
+            // Snapshot immediately before the first prefault call. The live
+            // disposition is the sentinel, while OLD_* still holds whatever the
+            // static started with, so the two are distinguishable.
+            let expected_live = read_sigbus_disposition();
+            let expected_old = OLD_HANDLER.load(Ordering::Acquire);
+            let expected_flags = OLD_FLAGS.load(Ordering::Acquire);
+            assert_ne!(
+                expected_live.sa_sigaction, expected_old,
+                "test setup must distinguish the live disposition from OLD_HANDLER"
+            );
+
+            for call in 0..2 {
+                prefault_locked(ptr as *mut u8, len).expect("prefault should succeed");
+
+                let after = read_sigbus_disposition();
+                assert_eq!(
+                    after.sa_sigaction, expected_live.sa_sigaction,
+                    "live SIGBUS handler not restored after prefault call {call}"
+                );
+                assert_eq!(
+                    after.sa_flags, expected_live.sa_flags,
+                    "live SIGBUS flags not restored after prefault call {call}"
+                );
+                assert_eq!(
+                    OLD_HANDLER.load(Ordering::Acquire),
+                    expected_old,
+                    "OLD_HANDLER leaked after prefault call {call}"
+                );
+                assert_eq!(
+                    OLD_FLAGS.load(Ordering::Acquire),
+                    expected_flags,
+                    "OLD_FLAGS leaked after prefault call {call}"
+                );
+            }
+
+            unsafe { libc::sigaction(libc::SIGBUS, &process_original, std::ptr::null_mut()) };
+            let rc = unsafe { libc::munmap(ptr, len) };
+            assert_eq!(rc, 0, "munmap failed: {}", std::io::Error::last_os_error());
         }
     }
 }

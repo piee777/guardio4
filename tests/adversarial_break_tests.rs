@@ -1131,6 +1131,43 @@ mod secretmem_experiments {
             "[SECRETMEM] Vector 4 Verified: memfd_secret mapping permanently returns EIO to kernel readers"
         );
     }
+
+    /// Regression test for the pre-fault SIGBUS handler: many threads must be
+    /// able to construct secretmem keystores simultaneously without a jump
+    /// into another thread's stack or a deadlock on the handler lock.
+    #[test]
+    fn test_secretmem_concurrent_keystore_construction() {
+        const THREADS: usize = 8;
+        const STORES_PER_THREAD: usize = 25;
+
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let mut handles = Vec::with_capacity(THREADS);
+
+        for thread_id in 0..THREADS {
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                let mut stores = Vec::with_capacity(STORES_PER_THREAD);
+                for i in 0..STORES_PER_THREAD {
+                    let share_a = [thread_id as u8; 32];
+                    let share_b = [i as u8; 32];
+                    let nonce = [(thread_id + i) as u8; 12];
+                    let store =
+                        SecretMemKeyStore::new(&share_a, &share_b, &nonce, LockPolicy::Strict)
+                            .expect("concurrent secretmem keystore construction failed");
+                    assert_ne!(store.payload_address(), 0);
+                    let (reconstructed, read_nonce) = store.reconstruct_key();
+                    assert_eq!(reconstructed.as_bytes(), &[thread_id as u8 ^ i as u8; 32]);
+                    assert_eq!(read_nonce, nonce);
+                    stores.push(store);
+                }
+                stores.len()
+            }));
+        }
+
+        let total: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        assert_eq!(total, THREADS * STORES_PER_THREAD);
+    }
 }
 
 // =========================================================================

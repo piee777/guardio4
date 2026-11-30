@@ -1,8 +1,6 @@
 use std::sync::Mutex;
 #[cfg(all(target_os = "linux", feature = "secretmem"))]
 use std::sync::atomic::AtomicBool;
-#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
-use std::sync::atomic::AtomicUsize;
 #[cfg(all(target_os = "linux", feature = "secretmem"))]
 use std::sync::atomic::Ordering;
 use zeroize::Zeroize;
@@ -53,6 +51,192 @@ pub struct ShieldedKeyStore {
 
 unsafe impl Send for ShieldedKeyStore {}
 unsafe impl Sync for ShieldedKeyStore {}
+
+/// Signal-based pre-faulting of `memfd_secret` mappings.
+///
+/// Secretmem pages are allocated lazily. When the `RLIMIT_MEMLOCK` budget (or the
+/// kernel secretmem pool) is exhausted, the first page touch raises `SIGBUS`
+/// instead of returning an errno. This module converts that signal into an
+/// ordinary `Err` so the caller can fall back to `mmap + PROT_NONE`, or fail
+/// closed under `LockPolicy::RequireSecretMem`.
+///
+/// Soundness invariants (all of them must be preserved):
+/// 1. Jump state is per-thread, never a process-global pointer. The handler
+///    only longjmps when the faulting thread has active state *and* `si_addr`
+///    lies inside the mapping being prefaulted. Other faults are chained to
+///    the previously installed handler.
+/// 2. `siglongjmp` never skips a Rust destructor: the touched pages are written
+///    in a leaf `extern "C"` function holding only `Copy` locals, and the jump
+///    target lives in a frame whose only locals are `Copy`.
+/// 3. The process-wide handler installation window is serialized by
+///    `HANDLER_LOCK`, which is acquired outside the setjmp/longjmp region.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
+mod prefault {
+    use std::cell::Cell;
+    use std::ffi::{c_int, c_void};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+
+    use crate::error::SecurityError;
+    use crate::platform::get_system_page_size;
+
+    // const-init so the signal handler never triggers lazy TLS initialization.
+    thread_local! {
+        static JMP_PTR: Cell<usize> = const { Cell::new(0) };
+        static FAULT_RANGE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+        static JMP_BUF: std::cell::UnsafeCell<[libc::c_long; 32]> =
+            const { std::cell::UnsafeCell::new([0; 32]) };
+    }
+
+    // Serializes the process-wide SIGBUS handler installation window.
+    static HANDLER_LOCK: Mutex<()> = Mutex::new(());
+
+    // Previous process-wide SIGBUS disposition, used to chain unrelated faults.
+    static OLD_HANDLER: AtomicUsize = AtomicUsize::new(libc::SIG_DFL);
+    static OLD_FLAGS: AtomicI32 = AtomicI32::new(0);
+
+    unsafe extern "C" {
+        fn __sigsetjmp(env: *mut c_void, savemask: c_int) -> c_int;
+        fn siglongjmp(env: *const c_void, val: c_int) -> !;
+    }
+
+    /// Chains a SIGBUS that does not belong to the active pre-fault to the
+    /// handler that was installed before ours. `sigaction` and atomic loads are
+    /// async-signal-safe; no allocation or locking happens here.
+    extern "C" fn chain_previous(
+        sig: libc::c_int,
+        info: *mut libc::siginfo_t,
+        ucontext: *mut c_void,
+    ) {
+        let old = OLD_HANDLER.load(Ordering::Acquire);
+        let flags = OLD_FLAGS.load(Ordering::Acquire);
+        unsafe {
+            if old == libc::SIG_DFL {
+                // Restore the default disposition and return: the faulting
+                // instruction re-executes and takes the default action.
+                let mut sa: libc::sigaction = std::mem::zeroed();
+                sa.sa_sigaction = libc::SIG_DFL;
+                sa.sa_flags = 0;
+                libc::sigemptyset(&mut sa.sa_mask);
+                let _ = libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut());
+            } else if old != libc::SIG_IGN {
+                if flags & libc::SA_SIGINFO != 0 {
+                    let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut c_void) =
+                        std::mem::transmute(old);
+                    handler(sig, info, ucontext);
+                } else {
+                    let handler: extern "C" fn(libc::c_int) = std::mem::transmute(old);
+                    handler(sig);
+                }
+            }
+        }
+    }
+
+    extern "C" fn sigbus_handler(
+        sig: libc::c_int,
+        info: *mut libc::siginfo_t,
+        ucontext: *mut c_void,
+    ) {
+        let jmp = JMP_PTR.with(|c| c.get());
+        let (lo, hi) = FAULT_RANGE.with(|c| c.get());
+        let addr = if info.is_null() {
+            0
+        } else {
+            unsafe { (*info).si_addr() as usize }
+        };
+        if jmp == 0 || lo == 0 || addr < lo || addr >= hi {
+            chain_previous(sig, info, ucontext);
+            return;
+        }
+        unsafe { siglongjmp(jmp as *const c_void, 1) }
+    }
+
+    /// Leaf function: only `Copy` locals exist between setjmp and longjmp.
+    extern "C" fn touch_pages(ptr: *mut u8, len: usize, step: usize) {
+        let mut offset = 0usize;
+        while offset < len {
+            unsafe { std::ptr::write_volatile(ptr.add(offset), 0u8) };
+            offset = offset.wrapping_add(step);
+        }
+    }
+
+    /// Jump target. All locals here are `Copy`; no `Drop` value is alive when
+    /// `siglongjmp` returns a second time from `__sigsetjmp`.
+    unsafe fn setjmp_and_touch(ptr: *mut u8, len: usize, jmp_buf: *mut c_void) -> bool {
+        let step = get_system_page_size();
+        if unsafe { __sigsetjmp(jmp_buf, 1) } == 0 {
+            touch_pages(ptr, len, step);
+            false
+        } else {
+            true
+        }
+    }
+
+    pub(super) fn prefault(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
+        // Cheap early rejection when the soft limit is obviously too small.
+        let mut rlim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut rlim) == 0
+                && rlim.rlim_cur != libc::RLIM_INFINITY
+                && rlim.rlim_cur < len as libc::rlim_t
+            {
+                return Err(SecurityError::MemoryAllocationFailure(format!(
+                    "RLIMIT_MEMLOCK limit ({} bytes) is insufficient for memfd_secret allocation ({} bytes)",
+                    rlim.rlim_cur, len
+                )));
+            }
+        }
+
+        // The lock is acquired outside the jump region so its guard is never
+        // skipped by siglongjmp.
+        let _lock = HANDLER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+        // Force TLS initialization before the handler can observe it.
+        JMP_PTR.with(|_| ());
+        FAULT_RANGE.with(|_| ());
+        JMP_BUF.with(|_| ());
+
+        let failed = unsafe {
+            let jmp_buf = JMP_BUF.with(|cell| cell.get() as *mut c_void);
+            JMP_PTR.with(|c| c.set(jmp_buf as usize));
+            FAULT_RANGE.with(|c| c.set((ptr as usize, ptr as usize + len)));
+
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            let mut old_sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = sigbus_handler as *const () as usize;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = libc::SA_SIGINFO;
+
+            if libc::sigaction(libc::SIGBUS, &sa, &mut old_sa) != 0 {
+                JMP_PTR.with(|c| c.set(0));
+                FAULT_RANGE.with(|c| c.set((0, 0)));
+                return Err(SecurityError::MemoryAllocationFailure(
+                    "Failed to install SIGBUS handler for memfd_secret pre-fault".into(),
+                ));
+            }
+            OLD_HANDLER.store(old_sa.sa_sigaction, Ordering::Release);
+            OLD_FLAGS.store(old_sa.sa_flags, Ordering::Release);
+
+            let failed = setjmp_and_touch(ptr, len, jmp_buf);
+
+            libc::sigaction(libc::SIGBUS, &old_sa, std::ptr::null_mut());
+            JMP_PTR.with(|c| c.set(0));
+            FAULT_RANGE.with(|c| c.set((0, 0)));
+            failed
+        };
+
+        if failed {
+            Err(SecurityError::MemoryAllocationFailure(
+                "Page fault on memfd_secret triggered SIGBUS (RLIMIT_MEMLOCK exhausted or kernel secretmem unavailable)".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
 
 impl ShieldedKeyStore {
     /// Total storage size inside the payload page for key shares and nonce:
@@ -202,91 +386,7 @@ impl ShieldedKeyStore {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
     fn try_prefault_secretmem(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
-        static PREFAULT_LOCK: Mutex<()> = Mutex::new(());
-        let _lock = PREFAULT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-
-        // Check RLIMIT_MEMLOCK first
-        let mut rlim = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        unsafe {
-            if libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut rlim) == 0
-                && rlim.rlim_cur != libc::RLIM_INFINITY
-                && rlim.rlim_cur < len as libc::rlim_t
-            {
-                return Err(SecurityError::MemoryAllocationFailure(format!(
-                    "RLIMIT_MEMLOCK limit ({} bytes) is insufficient for memfd_secret allocation ({} bytes)",
-                    rlim.rlim_cur, len
-                )));
-            }
-        }
-
-        // The jump buffer lives in thread-local storage rather than a global
-        // `static mut`, so concurrent keystore constructions never share it.
-        // `PREFAULT_LOCK` above serialises the (process-wide) SIGBUS handler
-        // installation window.
-        thread_local! {
-            static PREFAULT_JMP_BUF: std::cell::UnsafeCell<[libc::c_long; 32]> =
-                const { std::cell::UnsafeCell::new([0; 32]) };
-        }
-        static PREFAULT_JMP_PTR: AtomicUsize = AtomicUsize::new(0);
-
-        extern "C" fn prefault_sigbus_handler(_sig: libc::c_int) {
-            let target = PREFAULT_JMP_PTR.load(Ordering::Acquire);
-            if target != 0 {
-                unsafe { siglongjmp(target as *const libc::c_void, 1) }
-            }
-        }
-
-        unsafe extern "C" {
-            fn __sigsetjmp(env: *mut libc::c_void, savemask: libc::c_int) -> libc::c_int;
-            fn siglongjmp(env: *const libc::c_void, val: libc::c_int) -> !;
-        }
-
-        unsafe {
-            let jmp_buf = PREFAULT_JMP_BUF.with(|cell| cell.get() as *mut libc::c_void);
-            PREFAULT_JMP_PTR.store(jmp_buf as usize, Ordering::Release);
-
-            let mut sa: libc::sigaction = std::mem::zeroed();
-            let mut old_sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = prefault_sigbus_handler as *const () as usize;
-            libc::sigemptyset(&mut sa.sa_mask);
-            sa.sa_flags = 0;
-
-            if libc::sigaction(libc::SIGBUS, &sa, &mut old_sa) != 0 {
-                PREFAULT_JMP_PTR.store(0, Ordering::Release);
-                return Err(SecurityError::MemoryAllocationFailure(
-                    "Failed to install SIGBUS handler for memfd_secret pre-fault".into(),
-                ));
-            }
-
-            let mut failed = false;
-            if __sigsetjmp(jmp_buf, 1) == 0 {
-                // Forcefully touch every page to trigger page fault
-                let step = get_system_page_size();
-                let mut offset = 0;
-                while offset < len {
-                    std::ptr::write_volatile(ptr.add(offset), 0x00);
-                    offset += step;
-                }
-            } else {
-                // SIGBUS longjmp caught!
-                failed = true;
-            }
-
-            libc::sigaction(libc::SIGBUS, &old_sa, std::ptr::null_mut());
-            PREFAULT_JMP_PTR.store(0, Ordering::Release);
-
-            if failed {
-                Err(SecurityError::MemoryAllocationFailure(
-                    "Page fault on memfd_secret triggered SIGBUS (RLIMIT_MEMLOCK exhausted or kernel secretmem disabled)"
-                        .into(),
-                ))
-            } else {
-                Ok(())
-            }
-        }
+        prefault::prefault(ptr, len)
     }
 
     fn allocate_mmap_guarded(

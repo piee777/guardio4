@@ -105,13 +105,13 @@ guardio4 enforces its memory protection invariants across platforms through the 
 
 ## 5. Verified Test Suite & Tooling Status
 
-- **Native Test Suite**: **67 native tests** passing under default features; **72 native tests** with `--features secretmem`; **71 / 76** respectively when the opt-in `test-hooks` feature is also enabled.
+- **Native Test Suite**: **67 native tests** passing under default features; **73 native tests** with `--features secretmem`; **71 / 77** respectively when the opt-in `test-hooks` feature is also enabled.
 - **Compile-Fail Doc Tests**: **12 compile-fail doc tests** passing (verifying static compile-time rejection of uninitialized padding bytes, references, raw pointers, and non-POD types).
-- **Total Tests**: **79 tests** (default) / **84 tests** (`secretmem`) / **83 tests** (`test-hooks`) / **88 tests** (`secretmem,test-hooks`), 100% passing across **14 compiled test binaries** (1 lib unit test binary + 1 main binary + 12 integration test binaries).
+- **Total Tests**: **79 tests** (default) / **85 tests** (`secretmem`) / **83 tests** (`test-hooks`) / **89 tests** (`secretmem,test-hooks`), 100% passing across **14 compiled test binaries** (1 lib unit test binary + 1 main binary + 12 integration test binaries).
 - **`test-hooks` Feature**: Instrumentation-only feature required by the two in-flight exposure sampler tests. It intentionally publishes reconstructed key bytes to the test harness and must never be enabled in a production build; default builds contain no such copy.
-- **Miri Dynamic Verification**: Verified on pure-Rust logic (`tests/protected_value_soundness.rs`: 9/9 passing under `-Zmiri-disable-isolation`), confirming zero undefined behavior in representation validation (`bool`, `char`, `NonZero*`) and zero-padding struct layout. Virtual memory FFI syscalls are not supported by Miri.
-- **AddressSanitizer (ASan)**: Executed with `RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu` with exit code 0. ASan confirmed zero memory leaks, use-after-free, or buffer overflows.
-- **Linters & Supply Chain**: Clippy `-D warnings` clean across all targets and features. `cargo deny check` verified: `advisories ok, bans ok, licenses ok, sources ok`.
+- **Miri Dynamic Verification (2026-11-30)**: `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --test protected_value_soundness -- --skip test_secret_view_mitigates_plaintext_copy_escape` passed **8/8** pure-Rust tests, covering representation validation (`bool`, `char`, `NonZero*`) and zero-padding struct layout. The skipped test constructs a real `ProtectedMemory` and calls `mmap`/`mprotect`; Miri explicitly rejects those FFI/syscall operations, so it cannot validate the virtual-memory backend or the SIGBUS pre-fault path.
+- **AddressSanitizer (ASan) (2026-11-30)**: Full default-suite rerun did **not** complete: the build succeeded and 9 lib tests passed, but `tests/adversarial_break_tests.rs` had one failure (`test_adversarial_madv_dontdump_real_core_dump_behavior`, where both `normal_in_core` and `dontdump_in_core` were true under ASan) and two subsequent tests stalled; the run was terminated. A targeted rerun of `protected_value_soundness`, `cryptographic_security`, and `fuzz_and_invariants` passed **21/21** with no ASan report. The earlier full-suite ASan claim is therefore historical and is not revalidated by this pass.
+- **Linters & Supply Chain (2026-11-30)**: Clippy `-D warnings` passed across default and `secretmem` targets; `cargo deny check` passed with `advisories ok, bans ok, licenses ok, sources ok`.
 
 ---
 

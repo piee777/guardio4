@@ -951,75 +951,130 @@ mod secretmem_experiments {
         println!("[SECRETMEM] Vector 1 Verified: pread on /proc/self/mem fails with EIO");
     }
 
+    const CHILD_ADDR_ENV: &str = "GUARDIO4_SECRETMEM_CHILD_ADDR_FILE";
+    const CHILD_TEST_NAME: &str =
+        "secretmem_experiments::test_secretmem_vector_2_cross_process_pread_fails_eio";
+    const CORE_CHILD_ENV: &str = "GUARDIO4_SECRETMEM_CORE_CHILD";
+    const CORE_CHILD_TEST_NAME: &str =
+        "secretmem_experiments::test_secretmem_vector_5_core_dump_excluded";
+
+    /// Kills and reaps the helper process even if an assertion fails.
+    struct ChildGuard(std::process::Child);
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     #[test]
     fn test_secretmem_vector_2_cross_process_pread_fails_eio() {
-        let mut pipe_fd = [0i32; 2];
-        assert_eq!(unsafe { libc::pipe(pipe_fd.as_mut_ptr()) }, 0);
+        use std::ffi::CString;
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-        let child = unsafe { libc::fork() };
-        assert!(child >= 0);
-
-        if child == 0 {
-            unsafe {
-                libc::close(pipe_fd[0]);
-                let store = SecretMemKeyStore::new(
-                    &[0xAA; 32],
-                    &[0xBB; 32],
-                    &[0xCC; 12],
-                    LockPolicy::Strict,
-                )
-                .unwrap();
-                let addr = store.payload_address();
-                let addr_str = format!("{}\n", addr);
-                let _ = libc::write(
-                    pipe_fd[1],
-                    addr_str.as_ptr() as *const libc::c_void,
-                    addr_str.len(),
-                );
-                libc::close(pipe_fd[1]);
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                libc::_exit(0);
-            }
+        // Child mode: re-executing this exact test in a fresh process keeps the
+        // secretmem mapping alive in a different address space from the reader.
+        if let Ok(addr_file) = std::env::var(CHILD_ADDR_ENV) {
+            let store =
+                SecretMemKeyStore::new(&[0xAA; 32], &[0xBB; 32], &[0xCC; 12], LockPolicy::Strict)
+                    .unwrap();
+            let mut file = std::fs::File::create(&addr_file).unwrap();
+            writeln!(file, "{}", store.payload_address()).unwrap();
+            file.sync_all().unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+            return;
         }
 
-        unsafe {
-            libc::close(pipe_fd[1]);
-            let mut addr_buf = [0u8; 32];
-            let n = libc::read(pipe_fd[0], addr_buf.as_mut_ptr() as *mut libc::c_void, 32);
-            assert!(n > 0);
-            libc::close(pipe_fd[0]);
-            let addr_str = std::str::from_utf8(&addr_buf[..n as usize]).unwrap().trim();
-            let addr: usize = addr_str.parse().unwrap();
-
-            let path = format!("/proc/{}/mem\0", child);
-            let fd = libc::open(path.as_ptr() as *const i8, libc::O_RDONLY);
-            // Under yama <= 1, parent can open child's mem, BUT pread on memfd_secret mapping fails with EIO!
-            if fd >= 0 {
-                let mut buf = [0u8; 76];
-                let nread = libc::pread(
-                    fd,
-                    buf.as_mut_ptr() as *mut libc::c_void,
-                    76,
-                    addr as libc::off_t,
-                );
-                let err = std::io::Error::last_os_error();
-                libc::close(fd);
-                assert!(
-                    nread < 0,
-                    "Expected pread on child memfd_secret mapping to fail"
-                );
-                assert_eq!(
-                    err.raw_os_error(),
-                    Some(libc::EIO),
-                    "Expected EIO (5) reading child memfd_secret, got {:?}",
-                    err
-                );
-                println!("[SECRETMEM] Vector 2 Verified: cross-process pread fails with EIO");
-            }
-
-            let mut st = 0;
-            libc::waitpid(child, &mut st, 0);
+        let yama = get_yama_ptrace_scope().unwrap_or(0);
+        if yama >= 2 {
+            println!(
+                "[SECRETMEM] Vector 2 skipped: kernel.yama.ptrace_scope={} blocks /proc/<pid>/mem",
+                yama
+            );
+            return;
         }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let addr_file = std::env::temp_dir().join(format!(
+            "guardio4-secretmem-addr-{}-{}.txt",
+            std::process::id(),
+            nonce
+        ));
+        let _ = std::fs::remove_file(&addr_file);
+
+        let exe = std::env::current_exe().expect("current test executable");
+        let child = ChildGuard(
+            Command::new(exe)
+                .arg("--exact")
+                .arg(CHILD_TEST_NAME)
+                .env(CHILD_ADDR_ENV, &addr_file)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("failed to spawn secretmem child process"),
+        );
+        let child_pid = child.0.id() as i32;
+        assert_ne!(
+            child_pid,
+            std::process::id() as i32,
+            "helper must be a distinct cross-process reader target"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let addr = loop {
+            if let Ok(text) = std::fs::read_to_string(&addr_file) {
+                if let Ok(addr) = text.trim().parse::<usize>() {
+                    break addr;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for child to publish its secretmem payload address"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+
+        let path = CString::new(format!("/proc/{}/mem", child_pid)).unwrap();
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY) };
+        assert!(
+            fd >= 0,
+            "expected to open child /proc/<pid>/mem under yama={}, errno={}",
+            yama,
+            std::io::Error::last_os_error()
+        );
+
+        let mut buf = [0u8; 76];
+        let nread = unsafe {
+            libc::pread(
+                fd,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                buf.len(),
+                addr as libc::off_t,
+            )
+        };
+        let err = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+
+        assert!(
+            nread < 0,
+            "Expected pread on child memfd_secret mapping to fail"
+        );
+        assert_eq!(
+            err.raw_os_error(),
+            Some(libc::EIO),
+            "Expected EIO (5) reading child memfd_secret, got {:?}",
+            err
+        );
+        println!(
+            "[SECRETMEM] Vector 2 Verified: cross-process pread from pid {} fails with EIO",
+            child_pid
+        );
     }
 
     #[test]
@@ -1041,19 +1096,23 @@ mod secretmem_experiments {
         );
     }
 
+    struct CoreDumpPath(std::path::PathBuf);
+
+    impl Drop for CoreDumpPath {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     #[test]
     fn test_secretmem_vector_5_core_dump_excluded() {
-        let has_coredumpctl = std::path::Path::new("/usr/bin/coredumpctl").exists();
-        if !has_coredumpctl {
-            println!("[SECRETMEM] coredumpctl not available, skipping core dump test");
-            return;
-        }
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
 
-        let mut canary = generate_runtime_secret(77);
-
-        let child = unsafe { libc::fork() };
-        assert!(child >= 0);
-        if child == 0 {
+        // Child mode: re-exec this exact test in a fresh process, then abort
+        // with the canary only in the memfd_secret mapping.
+        if std::env::var_os(CORE_CHILD_ENV).is_some() {
+            let mut canary = generate_runtime_secret(77);
             let rlim = libc::rlimit {
                 rlim_cur: libc::RLIM_INFINITY,
                 rlim_max: libc::RLIM_INFINITY,
@@ -1069,22 +1128,44 @@ mod secretmem_experiments {
             }
         }
 
-        let mut st = 0;
-        unsafe { libc::waitpid(child, &mut st, 0) };
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let has_coredumpctl = std::path::Path::new("/usr/bin/coredumpctl").exists();
+        if !has_coredumpctl {
+            println!("[SECRETMEM] coredumpctl not available, skipping core dump test");
+            return;
+        }
 
-        let dump_out = format!("/tmp/core_secretmem_{}.dump", child);
-        let res = std::process::Command::new("coredumpctl")
-            .args(["dump", &child.to_string(), "--output", &dump_out])
+        let exe = std::env::current_exe().expect("current test executable");
+        let mut child = Command::new(exe)
+            .arg("--exact")
+            .arg(CORE_CHILD_TEST_NAME)
+            .env(CORE_CHILD_ENV, "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("failed to spawn core-dump child process");
+        let child_pid = child.id();
+        let status = child.wait().expect("failed to wait for core-dump child");
+        assert!(
+            !status.success(),
+            "aborting child unexpectedly exited successfully"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+
+        let dump_path =
+            CoreDumpPath(std::env::temp_dir().join(format!("core_secretmem_{}.dump", child_pid)));
+        let res = Command::new("coredumpctl")
+            .arg("dump")
+            .arg(child_pid.to_string())
+            .arg("--output")
+            .arg(&dump_path.0)
             .output();
 
         if let Ok(out) = res
             && out.status.success()
-            && std::path::Path::new(&dump_out).exists()
+            && dump_path.0.exists()
         {
-            let core_bytes = std::fs::read(&dump_out).unwrap();
-            let _ = std::fs::remove_file(&dump_out);
-
+            let core_bytes = std::fs::read(&dump_path.0).unwrap();
+            let canary = generate_runtime_secret(77);
             let canary_in_core = core_bytes.windows(32).any(|w| w == canary);
             assert!(
                 !canary_in_core,

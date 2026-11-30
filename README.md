@@ -36,7 +36,7 @@ guardio4 is engineered to **minimize plaintext exposure windows and reduce the a
 
 - **At-Rest AEAD Ciphertext**: Sensitive data resides at rest as ChaCha20-Poly1305 ciphertext (in an `mlock`-pinned heap buffer), authenticated with a 128-bit Poly1305 tag and bound to container registration IDs via Associated Data (AAD). Transient plaintext still exists during scoped access, as described above.
 - **Transient Scoped Reconstruction**: Plaintext is reconstructed only for the microsecond duration of a closure (`with_read`, `with_secret_view`), followed by volatile zeroization (`zeroize`).
-- **Exclusion from Core Dumps**: `libc::madvise(..., MADV_DONTDUMP)` requests exclusion of ciphertext and keystore pages from core dumps. Verified on real core dumps via `coredumpctl`.
+- **Exclusion from Core Dumps**: on the default `mmap` backend, `libc::madvise(..., MADV_DONTDUMP)` requests exclusion of ciphertext and keystore pages from core dumps; the test suite verifies this through the library's own `platform::exclude_from_core_dump` path with a real `ShieldedKeyStore`, not only through a direct `madvise` call. The experimental `memfd_secret` backend does not rely on `madvise`: the kernel marks the secretmem VMA with `VM_DONTDUMP` when it is created. Both mechanisms are verified against real core dumps via `coredumpctl`.
 - **Physical Memory Pinning**: Backing pages are locked into physical RAM via `libc::mlock` to prevent unencrypted disk swapfile persistence.
 - **Process Hardening**: `platform::harden_process()` invokes `prctl(PR_SET_DUMPABLE, 0)`, preventing same-UID non-root processes from opening `/proc/<pid>/mem` (`EACCES`) and suppressing core dumps entirely.
 

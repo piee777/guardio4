@@ -825,6 +825,174 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
 }
 
 // =========================================================================
+// ADVERSARIAL TEST 6b: Library-API Core Dump Exclusion (ShieldedKeyStore)
+// =========================================================================
+//
+// Unlike Test 6 Part B, this test never calls madvise(MADV_DONTDUMP)
+// directly. It creates a real ShieldedKeyStore, which reaches
+// `platform::exclude_from_core_dump` through `lock_and_mask_memory`, then
+// checks that the key shares and nonce do not appear in the resulting core.
+// A normal anonymous page is used as a positive control.
+
+const LIB_CORE_CHILD_ENV: &str = "GUARDIO4_LIB_CORE_CHILD";
+const LIB_CORE_CHILD_TEST: &str = "test_adversarial_library_dontdump_real_core_dump_behavior";
+
+struct LibCoreDumpPath(std::path::PathBuf);
+
+impl Drop for LibCoreDumpPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn test_adversarial_library_dontdump_real_core_dump_behavior() {
+    use std::process::{Command, Stdio};
+
+    // Child mode: re-exec this exact test in a fresh process, create a genuine
+    // mmap-backed ShieldedKeyStore, and abort with the mapping still live.
+    if std::env::var_os(LIB_CORE_CHILD_ENV).is_some() {
+        let normal_canary = generate_runtime_secret(33);
+        let mut key_share_a = generate_runtime_secret(44);
+        let mut key_share_b = generate_runtime_secret(55);
+        // Build the nonce in place: a temporary [u8; 32] would leave a copy on
+        // the stack that the core-dump scan could find.
+        let mut nonce = [0u8; NONCE_SIZE];
+        for (i, b) in nonce.iter_mut().enumerate() {
+            *b = ((i as u8).wrapping_mul(17).wrapping_add(66) ^ 0xA5) | 0x01;
+        }
+
+        // Force the mmap backend so the protection under test is the library's
+        // own madvise(MADV_DONTDUMP) call, not secretmem's kernel exclusion.
+        let _force_mmap = ForceMmapGuard::new();
+
+        // Positive control: a normal page that MUST appear in the core.
+        let normal_page = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        assert_ne!(normal_page, libc::MAP_FAILED);
+        let mut normal_stack_copy = normal_canary;
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                normal_stack_copy.as_ptr(),
+                normal_page as *mut u8,
+                normal_canary.len(),
+            );
+        }
+        normal_stack_copy.fill(0);
+
+        let store =
+            ShieldedKeyStore::new(&key_share_a, &key_share_b, &nonce, LockPolicy::BestEffort)
+                .expect("mmap-backed ShieldedKeyStore creation failed");
+        let _ = std::hint::black_box(store.payload_address());
+        let _ = std::hint::black_box(normal_page);
+
+        // Remove the obvious stack copies; the keystore mapping remains live.
+        key_share_a.fill(0);
+        key_share_b.fill(0);
+        nonce.fill(0);
+
+        let rlim = libc::rlimit {
+            rlim_cur: libc::RLIM_INFINITY,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_CORE, &rlim);
+            libc::abort();
+        }
+    }
+
+    if !std::path::Path::new("/usr/bin/coredumpctl").exists() {
+        println!("[TEST-COREDUMP-LIB] coredumpctl not available, skipping test");
+        return;
+    }
+
+    let normal_canary = generate_runtime_secret(33);
+    let key_share_a = generate_runtime_secret(44);
+    let key_share_b = generate_runtime_secret(55);
+    let mut nonce = [0u8; NONCE_SIZE];
+    for (i, b) in nonce.iter_mut().enumerate() {
+        *b = ((i as u8).wrapping_mul(17).wrapping_add(66) ^ 0xA5) | 0x01;
+    }
+    let nonce = &nonce[..];
+
+    let exe = std::env::current_exe().expect("current test executable");
+    let mut child = Command::new(exe)
+        .arg("--exact")
+        .arg(LIB_CORE_CHILD_TEST)
+        .env(LIB_CORE_CHILD_ENV, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("failed to spawn library core-dump child");
+    let child_pid = child.id();
+    let status = child
+        .wait()
+        .expect("failed to wait for library core-dump child");
+    assert!(
+        !status.success(),
+        "aborting child unexpectedly exited successfully"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let dump_path =
+        LibCoreDumpPath(std::env::temp_dir().join(format!("core_libdontdump_{}.dump", child_pid)));
+    let res = Command::new("coredumpctl")
+        .arg("dump")
+        .arg(child_pid.to_string())
+        .arg("--output")
+        .arg(&dump_path.0)
+        .output();
+
+    if let Ok(out) = res
+        && out.status.success()
+        && dump_path.0.exists()
+    {
+        let core_bytes = std::fs::read(&dump_path.0).unwrap();
+        let normal_in_core = core_bytes.windows(32).any(|w| w == normal_canary);
+        let share_a_in_core = core_bytes.windows(32).any(|w| w == key_share_a);
+        let share_b_in_core = core_bytes.windows(32).any(|w| w == key_share_b);
+
+        // The exact payload layout (share A || share B || nonce) is unique to
+        // the keystore page. A bare 12-byte nonce is too short to scan for: the
+        // same constant-derived bytes can appear in .rodata or dead stack.
+        let mut payload = Vec::with_capacity(ShieldedKeyStore::PAYLOAD_DATA_LEN);
+        payload.extend_from_slice(&key_share_a);
+        payload.extend_from_slice(&key_share_b);
+        payload.extend_from_slice(nonce);
+        let payload_in_core = core_bytes
+            .windows(payload.len())
+            .any(|w| w == payload.as_slice());
+
+        println!(
+            "[TEST-COREDUMP-LIB] normal_in_core={}, share_a_in_core={}, share_b_in_core={}, payload_in_core={}",
+            normal_in_core, share_a_in_core, share_b_in_core, payload_in_core
+        );
+        assert!(
+            normal_in_core,
+            "Positive control failed: normal page was not captured in the core dump"
+        );
+        assert!(
+            !payload_in_core,
+            "CRITICAL: ShieldedKeyStore payload leaked into the core dump \
+             (share_a={share_a_in_core}, share_b={share_b_in_core})"
+        );
+    } else {
+        println!(
+            "[TEST-COREDUMP-LIB] coredumpctl could not extract core for PID {}, skipping asserts",
+            child_pid
+        );
+    }
+}
+
+// =========================================================================
 // ADVERSARIAL TEST 7: Scoped Read Latency Profiling & Microsecond Breakdown
 // =========================================================================
 

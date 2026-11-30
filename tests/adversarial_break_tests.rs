@@ -10,8 +10,18 @@ use guardio4::_internal::{container, crypto, keystore, platform, watchdog};
 use guardio4::*;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 use std::thread;
+
+/// Serializes tests that observe or mutate the process-global
+/// `TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE` hook. Without this, a test that
+/// forces the mmap fallback can run concurrently with a test that requires the
+/// secretmem backend, making the suite fail under `--test-threads=8`.
+static TEST_HOOK_LOCK: Mutex<()> = Mutex::new(());
+
+fn secretmem_test_lock() -> MutexGuard<'static, ()> {
+    TEST_HOOK_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 /// Helper: Dynamically generates a pseudorandom secret pattern at runtime.
 /// Because this is computed at runtime, it does not exist in the binary's .rodata.
@@ -169,6 +179,7 @@ impl Drop for ForceMmapGuard {
 
 #[test]
 fn test_adversarial_keystore_reading_at_rest_vs_in_flight() {
+    let _test_lock = secretmem_test_lock();
     let _force_mmap = ForceMmapGuard::new();
     let initial_val = [0x5Au8; 32];
     let container = initial_val.protect().expect("Container creation failed");
@@ -225,6 +236,7 @@ fn test_adversarial_keystore_reading_at_rest_vs_in_flight() {
 
 #[test]
 fn test_adversarial_proc_mem_same_process_bypasses_prot_none_at_rest() {
+    let _test_lock = secretmem_test_lock();
     let _force_mmap = ForceMmapGuard::new();
     let key_a = [0xAAu8; 32];
     let key_b = [0xBBu8; 32];
@@ -281,6 +293,7 @@ fn test_adversarial_proc_mem_same_process_bypasses_prot_none_at_rest() {
 
 #[test]
 fn test_adversarial_proc_mem_cross_process_and_dumpable_protection() {
+    let _test_lock = secretmem_test_lock();
     let _force_mmap = ForceMmapGuard::new();
     let yama = get_yama_ptrace_scope().unwrap_or(0);
     println!(
@@ -447,6 +460,7 @@ fn test_adversarial_proc_mem_cross_process_and_dumpable_protection() {
 
 #[test]
 fn test_adversarial_memory_dump_simulation_at_rest_vs_in_flight() {
+    let _test_lock = secretmem_test_lock();
     let mut secret_payload = generate_runtime_secret(42);
 
     // Create container inside a separate closure so local stack frame is unwound
@@ -524,6 +538,7 @@ fn test_adversarial_memory_dump_simulation_at_rest_vs_in_flight() {
 
 #[test]
 fn test_adversarial_memory_scan_lifecycle_at_rest() {
+    let _test_lock = secretmem_test_lock();
     let mut secret_bytes = generate_runtime_secret(99);
 
     // 1. Create protected container and wipe local initial copy
@@ -565,6 +580,7 @@ fn test_adversarial_memory_scan_lifecycle_at_rest() {
 
 #[test]
 fn test_adversarial_stack_buffer_zeroization_after_scope() {
+    let _test_lock = secretmem_test_lock();
     // NOTE: This test is a best-effort heuristic, NOT a cryptographic or compiler guarantee.
     // Reading stale stack addresses after scope exit relies on undefined memory behavior.
     // Furthermore, this test does NOT detect compiler register spills or SIMD vector residue (RSK-06).
@@ -814,6 +830,7 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
 
 #[test]
 fn test_profile_with_read_latency_breakdown() {
+    let _test_lock = secretmem_test_lock();
     let secret = 0x1234_5678_9ABC_DEF0u64;
     let container = secret.protect().expect("protect failed");
 
@@ -916,6 +933,7 @@ mod secretmem_experiments {
 
     #[test]
     fn test_secretmem_vector_1_proc_self_mem_fails_eio() {
+        let _test_lock = secretmem_test_lock();
         let store =
             SecretMemKeyStore::new(&[0x11; 32], &[0x22; 32], &[0x33; 12], LockPolicy::Strict)
                 .expect("SecretMemKeyStore creation failed");
@@ -970,6 +988,7 @@ mod secretmem_experiments {
 
     #[test]
     fn test_secretmem_vector_2_cross_process_pread_fails_eio() {
+        let _test_lock = secretmem_test_lock();
         use std::ffi::CString;
         use std::io::Write;
         use std::process::{Command, Stdio};
@@ -1079,6 +1098,7 @@ mod secretmem_experiments {
 
     #[test]
     fn test_secretmem_vector_3_process_vm_readv_fails() {
+        let _test_lock = secretmem_test_lock();
         let store =
             SecretMemKeyStore::new(&[0x11; 32], &[0x22; 32], &[0x33; 12], LockPolicy::Strict)
                 .expect("SecretMemKeyStore creation failed");
@@ -1179,6 +1199,7 @@ mod secretmem_experiments {
 
     #[test]
     fn test_secretmem_vector_4_and_6_in_flight_and_scan_at_rest() {
+        let _test_lock = secretmem_test_lock();
         let canary = generate_runtime_secret(88);
         let store = SecretMemKeyStore::new(&canary, &[0; 32], &[0; 12], LockPolicy::Strict)
             .expect("SecretMemKeyStore creation failed");
@@ -1218,6 +1239,7 @@ mod secretmem_experiments {
     /// into another thread's stack or a deadlock on the handler lock.
     #[test]
     fn test_secretmem_concurrent_keystore_construction() {
+        let _test_lock = secretmem_test_lock();
         const THREADS: usize = 8;
         const STORES_PER_THREAD: usize = 25;
 
@@ -1478,6 +1500,7 @@ fn run_in_flight_sampler(
 #[cfg(feature = "test-hooks")]
 #[test]
 fn test_adversarial_in_flight_window_sampler_control_test() {
+    let _test_lock = secretmem_test_lock();
     // PHASE 1 CONTROL TEST: When the closure intentionally sleeps for 10ms,
     // the sampler hit rate must approach 100%!
     // This rigorously proves that address targeting and /proc/pid/mem sampling logic works 100%.
@@ -1500,6 +1523,7 @@ fn test_adversarial_in_flight_window_sampler_control_test() {
 #[cfg(feature = "test-hooks")]
 #[test]
 fn test_adversarial_in_flight_window_sampler() {
+    let _test_lock = secretmem_test_lock();
     println!(
         "\n================================================================================================================="
     );
@@ -1577,6 +1601,7 @@ fn test_adversarial_in_flight_window_sampler() {
 
 #[test]
 fn test_task10b_backend_selection_and_fallback_and_require_policy() {
+    let _test_lock = secretmem_test_lock();
     let secret = 0x1122_3344_5566_7788u64;
 
     // 1. Default creation

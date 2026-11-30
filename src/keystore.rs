@@ -433,6 +433,178 @@ mod prefault {
             let rc = unsafe { libc::munmap(ptr, len) };
             assert_eq!(rc, 0, "munmap failed: {}", std::io::Error::last_os_error());
         }
+
+        static PROBE_CHAINED: AtomicUsize = AtomicUsize::new(0);
+        static PROBE_DIRECT: AtomicUsize = AtomicUsize::new(0);
+        static PROBE_PAGE_SIZE: AtomicUsize = AtomicUsize::new(0);
+        static PROBE_LO: AtomicUsize = AtomicUsize::new(0);
+        static PROBE_HI: AtomicUsize = AtomicUsize::new(0);
+
+        struct SigbusDispositionGuard(libc::sigaction);
+
+        impl Drop for SigbusDispositionGuard {
+            fn drop(&mut self) {
+                unsafe { libc::sigaction(libc::SIGBUS, &self.0, std::ptr::null_mut()) };
+            }
+        }
+
+        /// Previous handler used by the chaining test. When invoked it records
+        /// whether the library's handler was still installed (i.e. we were
+        /// reached through `chain_previous`) or the kernel delivered the fault
+        /// to us directly (the install window had already closed).
+        ///
+        /// It then replaces the faulting page with an anonymous page so the
+        /// faulting instruction can be retried and the thread survives.
+        extern "C" fn chaining_probe_handler(
+            _sig: libc::c_int,
+            info: *mut libc::siginfo_t,
+            _ctx: *mut c_void,
+        ) {
+            let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+            unsafe { libc::sigaction(libc::SIGBUS, std::ptr::null(), &mut current) };
+            if current.sa_sigaction == sigbus_handler as *const () as usize {
+                PROBE_CHAINED.fetch_add(1, Ordering::SeqCst);
+            } else {
+                PROBE_DIRECT.fetch_add(1, Ordering::SeqCst);
+            }
+
+            if info.is_null() {
+                return;
+            }
+            let addr = unsafe { (*info).si_addr() as usize };
+            let lo = PROBE_LO.load(Ordering::SeqCst);
+            let hi = PROBE_HI.load(Ordering::SeqCst);
+            if addr >= lo && addr < hi {
+                let page = PROBE_PAGE_SIZE.load(Ordering::SeqCst);
+                let base = addr & !(page - 1);
+                unsafe {
+                    libc::mmap(
+                        base as *mut c_void,
+                        page,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED,
+                        -1,
+                        0,
+                    );
+                }
+            }
+        }
+
+        /// Regression for the half-installed window: while `prefault` has its
+        /// SIGBUS handler installed, an unrelated SIGBUS on another thread must
+        /// be chained to the handler that was live before `prefault`, never to
+        /// `SIG_DFL` or a previous call's stale target.
+        #[test]
+        fn unrelated_sigbus_is_chained_to_previous_handler_during_prefault() {
+            use std::time::{Duration, Instant};
+
+            let page = crate::platform::get_system_page_size();
+            PROBE_PAGE_SIZE.store(page, Ordering::SeqCst);
+            PROBE_CHAINED.store(0, Ordering::SeqCst);
+            PROBE_DIRECT.store(0, Ordering::SeqCst);
+
+            // A zero-length memfd mapping raises SIGBUS on access.
+            let name = std::ffi::CString::new("guardio4-sigbus-chain").unwrap();
+            let fd = unsafe { libc::memfd_create(name.as_ptr(), 0) };
+            assert!(
+                fd >= 0,
+                "memfd_create failed: {}",
+                std::io::Error::last_os_error()
+            );
+            let trigger_len = 64 * page;
+            let trigger = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    trigger_len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_SHARED,
+                    fd,
+                    0,
+                )
+            };
+            assert_ne!(
+                trigger,
+                libc::MAP_FAILED,
+                "trigger mmap failed: {}",
+                std::io::Error::last_os_error()
+            );
+            PROBE_LO.store(trigger as usize, Ordering::SeqCst);
+            PROBE_HI.store(trigger as usize + trigger_len, Ordering::SeqCst);
+
+            // A long-running prefault keeps the handler installed long enough
+            // for the other thread to observe and use the window.
+            let scratch_len = 16 * 1024 * 1024;
+            let scratch = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    scratch_len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(
+                scratch,
+                libc::MAP_FAILED,
+                "scratch mmap failed: {}",
+                std::io::Error::last_os_error()
+            );
+
+            let _lock = HANDLER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+            let mut probe: libc::sigaction = unsafe { std::mem::zeroed() };
+            probe.sa_sigaction = chaining_probe_handler as *const () as usize;
+            probe.sa_flags = libc::SA_SIGINFO;
+            unsafe { libc::sigemptyset(&mut probe.sa_mask) };
+            let mut process_original: libc::sigaction = unsafe { std::mem::zeroed() };
+            let rc = unsafe { libc::sigaction(libc::SIGBUS, &probe, &mut process_original) };
+            assert_eq!(
+                rc,
+                0,
+                "installing probe SIGBUS handler failed: {}",
+                std::io::Error::last_os_error()
+            );
+            let _restore = SigbusDispositionGuard(process_original);
+
+            let trigger_addr = trigger as usize;
+            let library_handler = sigbus_handler as *const () as usize;
+            let faulters = std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let mut page_index = 0usize;
+                while PROBE_CHAINED.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+                    let current = read_sigbus_disposition();
+                    if current.sa_sigaction == library_handler {
+                        let addr = trigger_addr + (page_index % 64) * page;
+                        page_index += 1;
+                        unsafe { std::ptr::read_volatile(addr as *const u8) };
+                    } else {
+                        std::thread::yield_now();
+                    }
+                }
+            });
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while PROBE_CHAINED.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+                prefault_locked(scratch as *mut u8, scratch_len).expect("prefault should succeed");
+            }
+            faulters.join().unwrap();
+
+            let chained = PROBE_CHAINED.load(Ordering::SeqCst);
+            let direct = PROBE_DIRECT.load(Ordering::SeqCst);
+
+            unsafe {
+                libc::munmap(scratch, scratch_len);
+                libc::munmap(trigger, trigger_len);
+                libc::close(fd);
+            }
+
+            assert!(
+                chained > 0,
+                "unrelated SIGBUS was not chained to the previous handler \
+                 (chained={chained}, direct={direct})"
+            );
+        }
     }
 }
 

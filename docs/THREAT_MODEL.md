@@ -152,7 +152,7 @@ The dereference operation duplicates the plaintext out of the protected memory c
 No userspace Rust library can prevent a caller from copying data from an immutable reference `&T` if `T` is copiable, or from copying individual primitive fields (`let token = val.auth_token;`).
 
 **Defense-in-Depth Guidance**:
-- guardio4 guarantees protection for data **at rest in RAM** and **during encrypted lifecycle transitions**.
+- guardio4 is designed to protect data **at rest in RAM** and **during encrypted lifecycle transitions**; it does not make those protections unconditional against a privileged or in-process attacker.
 - Plaintext exposure is strictly bounded to the lexical scope of `.with_read()` or `.with_write()`.
 - Developers must not copy or export secret payloads out of closures into unmanaged variables.
-- Scoped guard stack buffers are guaranteed to be zeroized via `secure_zero()` upon guard drop.
+- Scoped guard stack buffers are zeroized via `secure_zero()` on a best-effort basis when the guard drops; the compiler may retain copies outside the library's control.

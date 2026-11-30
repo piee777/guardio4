@@ -1,5 +1,7 @@
 # guardio4: Critical Security Defect Remediation Report
 
+> **Historical document.** This report records the remediation state at the time of the audit, not the current tree. Test counts, tool results, and status wording below are scoped to that pass. Current status and measured counts are maintained in `README.md` and `CHANGELOG.md`; where they disagree, the current files take precedence.
+
 **Document Type**: Engineering Security Remediation & Soundness Audit Resolution  
 **Scope**: Elimination of Critical Soundness, Macro, Concurrency, and Type System Defects  
 **Target Repository**: `guardio4`  
@@ -14,15 +16,15 @@
 
 Following the adversarial independent security audit of `guardio4`, four critical categories of unresolved soundness and concurrency defects were slated for remediation. In strict adherence to security mandates, no new features or architectural expansions were introduced. All efforts were concentrated exclusively on eliminating undefined behavior (UB), invalid representations in safe APIs, macro-level uninitialized padding leaks, and unsynchronized data races.
 
-Every identified critical defect has been systematically remediated, validated against the Rust memory model, and verified through native test suites, Miri execution, compile-fail tests, and regression stress tests.
+Every critical defect identified in this audit was remediated within the audited scope, validated against the Rust memory model where applicable, and checked through native test suites, a Miri subset, compile-fail tests, and regression stress tests. Miri covers the pure-Rust representation logic only; it does not model FFI, virtual-memory syscalls, or the signal path.
 
 ### Remediation Status Overview
 
 | Defect / Focus Area | Priority | Severity | Initial Status | Post-Remediation Status | Verification Method |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`ProtectedValue` Soundness** | Priority 1 | **CRITICAL** | Safe Deserialization UB (`bool`, `char`, `NonZero`) | **ELIMINATED** | Native Tests, Miri (`miri test`), Fuzz Suite |
-| **Procedural Macro Padding & Leaks** | Priority 2 | **CRITICAL** | Unconditional Unsafe Impl, Padding Byte UB | **ELIMINATED** | Compile-Time Assertions, 12 Compile-Fail Tests |
-| **Emergency Purge Data Race** | Priority 3 | **CRITICAL** | Raw Pointer Data Race, Write Resurrection | **ELIMINATED** | Strict `RwLock` Protocol, 4 Concurrency PoCs |
+| **`ProtectedValue` Soundness** | Priority 1 | **CRITICAL** | Safe Deserialization UB (`bool`, `char`, `NonZero`) | **REMEDIATED (audited scope)** | Native Tests, Miri (`miri test`), Fuzz Suite |
+| **Procedural Macro Padding & Leaks** | Priority 2 | **CRITICAL** | Unconditional Unsafe Impl, Padding Byte UB | **REMEDIATED (audited scope)** | Compile-Time Assertions, 12 Compile-Fail Tests |
+| **Emergency Purge Data Race** | Priority 3 | **CRITICAL** | Raw Pointer Data Race, Write Resurrection | **REMEDIATED (audited scope)** | Strict `RwLock` Protocol, 4 Concurrency PoCs |
 | **Plaintext Escape Through Copy** | Priority 4 | **HIGH** | Unrestricted `T: Copy` Plaintext Duplication | **MITIGATED & DOCUMENTED**| API Analysis, Threat Model & Limitation Matrix |
 
 ---
@@ -396,6 +398,6 @@ cargo check --manifest-path fuzz/Cargo.toml
 
 ## 8. Final Statement
 
-guardio4’s identified critical soundness defects and concurrency race conditions have been fully eliminated. The type system now rigorously defends representation invariants, the procedural macro statically rejects uninitialized padding, and emergency purges adhere to strict synchronization guarantees.
+The critical soundness defects and concurrency races identified in this audit were addressed within the audited scope. The type system validates representation invariants, the procedural macro rejects uninitialized padding at compile time, and emergency purges use a synchronized `RwLock` protocol. This is not a proof that every FFI, syscall, or signal-handling path is free of undefined behavior.
 
 In strict compliance with audit policy: **guardio4 remains categorized as an educational and defensive research prototype and is NOT declared production-ready.**

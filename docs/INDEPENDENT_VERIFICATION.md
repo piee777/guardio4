@@ -1,5 +1,7 @@
 # guardio4: Independent Security Verification & Skeptical Code Audit
 
+> **Historical document.** This audit reflects the tree and tooling available at the time of the verification pass. Test counts, Miri results, and verdicts below are not continuously revalidated. Current status and measured counts are maintained in `README.md` and `CHANGELOG.md`; where they disagree, the current files take precedence.
+
 **Document Type**: Independent Principal Rust Security Engineer Audit  
 **Auditor**: Independent Principal Systems Security & Cryptographic Engineer  
 **Target Repository**: `guardio4` (commit state at hardening verification phase)  
@@ -344,6 +346,6 @@ cargo check --manifest-path fuzz/Cargo.toml
 
 `guardio4` incorporates sound, audited cryptographic primitives (`chacha20poly1305`, `zeroize`, `getrandom`), and its core lifecycle successfully reduces the duration of plaintext exposure in RAM.
 
-Following the critical remediation phase, the previous type system soundness holes (invalid `bool`/`char` representations), macro-level padding byte UB, and emergency purge concurrency races have been eliminated and verified under Miri, compile-fail tests, and stress harnesses.
+Following the critical remediation phase, the audited type-system soundness holes (invalid `bool`/`char` representations), macro-level padding byte UB, and emergency purge concurrency races were addressed and checked with a Miri subset, compile-fail tests, and stress harnesses. Miri covers only the pure-Rust representation logic; FFI, `mmap`/`mprotect`, `memfd_secret`, and `SIGBUS` handling are outside its model, so this does not establish absence of all undefined behavior.
 
 However, due to structural limitations inherent to userspace memory management (kernel tracer freeze, lack of hardware enclave attestation, and caller-level `Copy` trait duplication), **guardio4 must NOT be declared production-ready**. It stands verified as an advanced, educational research prototype for defense-in-depth memory obfuscation.

@@ -1,3 +1,20 @@
+//! # Keystore memory-safety invariants
+//!
+//! `ShieldedKeyStore` exclusively owns the mapping(s) referenced by the raw
+//! pointers in `KeyStoreInner`. `inner` and all pointer/length values are fixed
+//! at construction; there are no setters and no raw pointer is exposed to
+//! callers. Pointer-valued accessors (`payload_address`, `base_address`,
+//! `page_size`) only copy integers and never dereference.
+//!
+//! Every dereference of a stored pointer goes through `lift()`, which holds
+//! `access_lock` for as long as the resulting `KeyStoreGuard` exists. The guard
+//! is lifetime-bound to `&self` and is not `Send`, so it cannot escape the
+//! locking thread. `emergency_zeroize()` uses the same path. `Drop` can only run
+//! after all references are gone, zeroizes through the same lock, and then
+//! deallocates/unmaps the mapping exactly once. Consequently `Send` (moving the
+//! whole owner) and `Sync` (sharing `&self`) cannot race a dereference against
+//! zeroization or deallocation.
+
 use std::sync::Mutex;
 #[cfg(all(target_os = "linux", feature = "secretmem"))]
 use std::sync::atomic::AtomicBool;
@@ -49,7 +66,20 @@ pub struct ShieldedKeyStore {
     access_lock: Mutex<()>,
 }
 
+// SAFETY: The raw pointers in `KeyStoreInner` point to mappings owned
+// exclusively by this `ShieldedKeyStore`. They are immutable after construction,
+// never exposed, and are dereferenced only through `lift()`, whose
+// `access_lock` guard is held for the entire lifetime of the returned
+// `KeyStoreGuard`. Moving the owner between threads cannot leave a guard or
+// borrow behind, so there is no cross-thread aliasing or use-after-free.
 unsafe impl Send for ShieldedKeyStore {}
+
+// SAFETY: Shared references can only call the methods audited in the module
+// invariant note. Methods that merely copy pointer values never dereference
+// them; every dereference is serialized by `access_lock`. The guard returned
+// by `lift()` borrows `self` and contains a `MutexGuard`, so it cannot be sent
+// to another thread. `Drop` needs exclusive ownership and therefore cannot run
+// concurrently with any shared-reference method.
 unsafe impl Sync for ShieldedKeyStore {}
 
 /// Signal-based pre-faulting of `memfd_secret` mappings.

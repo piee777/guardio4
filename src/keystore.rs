@@ -134,8 +134,8 @@ mod prefault {
     }
 
     /// Chains a SIGBUS that does not belong to the active pre-fault to the
-    /// handler that was installed before ours. `sigaction` and atomic loads are
-    /// async-signal-safe; no allocation or locking happens here.
+    /// handler that was installed before ours. Works in practice on tested glibc/x86_64,
+    /// with the caveats in docs/SIGNAL_HANDLER_AUDIT.md; no allocation or locking happens here.
     extern "C" fn chain_previous(
         sig: libc::c_int,
         info: *mut libc::siginfo_t,

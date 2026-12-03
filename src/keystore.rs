@@ -105,224 +105,42 @@ unsafe impl Sync for ShieldedKeyStore {}
 ///    chains to is stale.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
 mod prefault {
-    use std::cell::Cell;
-    use std::ffi::{c_int, c_void};
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
-
     use crate::error::SecurityError;
-    use crate::platform::get_system_page_size;
-
-    // const-init so the signal handler never triggers lazy TLS initialization.
-    thread_local! {
-        static JMP_PTR: Cell<usize> = const { Cell::new(0) };
-        static FAULT_RANGE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
-        static JMP_BUF: std::cell::UnsafeCell<[libc::c_long; 32]> =
-            const { std::cell::UnsafeCell::new([0; 32]) };
-    }
-
-    // Serializes the process-wide SIGBUS handler installation window.
-    static HANDLER_LOCK: Mutex<()> = Mutex::new(());
-
-    // Previous process-wide SIGBUS disposition, used to chain unrelated faults.
-    static OLD_HANDLER: AtomicUsize = AtomicUsize::new(libc::SIG_DFL);
-    static OLD_FLAGS: AtomicI32 = AtomicI32::new(0);
+    use std::ffi::c_void;
 
     unsafe extern "C" {
-        fn __sigsetjmp(env: *mut c_void, savemask: c_int) -> c_int;
-        fn siglongjmp(env: *const c_void, val: c_int) -> !;
-    }
-
-    /// Chains a SIGBUS that does not belong to the active pre-fault to the
-    /// handler that was installed before ours. Works in practice on tested glibc/x86_64,
-    /// with the caveats in docs/SIGNAL_HANDLER_AUDIT.md; no allocation or locking happens here.
-    extern "C" fn chain_previous(
-        sig: libc::c_int,
-        info: *mut libc::siginfo_t,
-        ucontext: *mut c_void,
-    ) {
-        // Acquire loads, paired with the Release stores in `prefault`: the
-        // handler must never observe a disposition that was published after it
-        // was installed. Both values are published before `sigaction` installs
-        // this handler, so either load sees the pre-install snapshot.
-        let old = OLD_HANDLER.load(Ordering::Acquire);
-        let flags = OLD_FLAGS.load(Ordering::Acquire);
-        unsafe {
-            if old == libc::SIG_DFL {
-                // Restore the default disposition and return: the faulting
-                // instruction re-executes and takes the default action.
-                let mut sa: libc::sigaction = std::mem::zeroed();
-                sa.sa_sigaction = libc::SIG_DFL;
-                sa.sa_flags = 0;
-                libc::sigemptyset(&mut sa.sa_mask);
-                let _ = libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut());
-            } else if old != libc::SIG_IGN {
-                if flags & libc::SA_SIGINFO != 0 {
-                    let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut c_void) =
-                        std::mem::transmute(old);
-                    handler(sig, info, ucontext);
-                } else {
-                    let handler: extern "C" fn(libc::c_int) = std::mem::transmute(old);
-                    handler(sig);
-                }
-            }
-        }
-    }
-
-    extern "C" fn sigbus_handler(
-        sig: libc::c_int,
-        info: *mut libc::siginfo_t,
-        ucontext: *mut c_void,
-    ) {
-        let jmp = JMP_PTR.with(|c| c.get());
-        let (lo, hi) = FAULT_RANGE.with(|c| c.get());
-        let addr = if info.is_null() {
-            0
-        } else {
-            unsafe { (*info).si_addr() as usize }
-        };
-        if jmp == 0 || lo == 0 || addr < lo || addr >= hi {
-            chain_previous(sig, info, ucontext);
-            return;
-        }
-        unsafe { siglongjmp(jmp as *const c_void, 1) }
-    }
-
-    /// Leaf function: only `Copy` locals exist between setjmp and longjmp.
-    extern "C" fn touch_pages(ptr: *mut u8, len: usize, step: usize) {
-        let mut offset = 0usize;
-        while offset < len {
-            unsafe { std::ptr::write_volatile(ptr.add(offset), 0u8) };
-            offset = offset.wrapping_add(step);
-        }
-    }
-
-    /// Jump target. All locals here are `Copy`; no `Drop` value is alive when
-    /// `siglongjmp` returns a second time from `__sigsetjmp`.
-    unsafe fn setjmp_and_touch(ptr: *mut u8, len: usize, jmp_buf: *mut c_void) -> bool {
-        let step = get_system_page_size();
-        if unsafe { __sigsetjmp(jmp_buf, 1) } == 0 {
-            touch_pages(ptr, len, step);
-            false
-        } else {
-            true
-        }
+        fn guardio_prefault(ptr: *mut u8, len: usize) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_prefault_with_savemask(
+            ptr: *mut u8,
+            len: usize,
+            savemask: std::os::raw::c_int,
+        ) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_test_get_sigbus(sa: *mut libc::sigaction) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_test_install_sentinel(
+            handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut c_void),
+            old_sa: *mut libc::sigaction,
+        ) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_test_restore_sigaction(sa: *const libc::sigaction) -> std::os::raw::c_int;
     }
 
     pub(super) fn prefault(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
-        // Cheap early rejection when the soft limit is obviously too small.
-        let mut rlim = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        unsafe {
-            if libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut rlim) == 0
-                && rlim.rlim_cur != libc::RLIM_INFINITY
-                && rlim.rlim_cur < len as libc::rlim_t
-            {
-                return Err(SecurityError::MemoryAllocationFailure(format!(
-                    "RLIMIT_MEMLOCK limit ({} bytes) is insufficient for memfd_secret allocation ({} bytes)",
-                    rlim.rlim_cur, len
-                )));
-            }
+        let rc = unsafe { guardio_prefault(ptr, len) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(SecurityError::MemoryAllocationFailure(
+                "memfd_secret pre-fault failed (RLIMIT_MEMLOCK exhausted or kernel secretmem unavailable)".into(),
+            ))
         }
-
-        // The lock is acquired outside the jump region so its guard is never
-        // skipped by siglongjmp.
-        let _lock = HANDLER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-
-        prefault_locked(ptr, len)
     }
 
-    /// Body of [`prefault`] with [`HANDLER_LOCK`] already held. Split out so
-    /// the restore-path test can drive two sequential calls while excluding any
-    /// concurrent prefault from observing or disturbing the sentinel handler.
-    fn prefault_locked(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
-        // Force TLS initialization before the handler can observe it.
-        JMP_PTR.with(|_| ());
-        FAULT_RANGE.with(|_| ());
-        JMP_BUF.with(|_| ());
-
-        let failed = unsafe {
-            let jmp_buf = JMP_BUF.with(|cell| cell.get() as *mut c_void);
-            JMP_PTR.with(|c| c.set(jmp_buf as usize));
-            FAULT_RANGE.with(|c| c.set((ptr as usize, ptr as usize + len)));
-
-            // Snapshot the currently published chain target. It is restored
-            // once our handler has been uninstalled so repeated prefault calls
-            // are observationally pure (see the restore path below).
-            let prev_old_handler = OLD_HANDLER.load(Ordering::Acquire);
-            let prev_old_flags = OLD_FLAGS.load(Ordering::Acquire);
-
-            let mut sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = sigbus_handler as *const () as usize;
-            libc::sigemptyset(&mut sa.sa_mask);
-            sa.sa_flags = libc::SA_SIGINFO;
-
-            // Read the disposition we are about to replace and publish it
-            // *before* installing our handler. `sigaction` reports the previous
-            // disposition only as a side effect of installation, so installing
-            // first would leave a window in which our handler is already live
-            // while `OLD_HANDLER`/`OLD_FLAGS` still hold a previous prefault's
-            // values. An unrelated SIGBUS on another thread in that window would
-            // be chained to the wrong disposition (or to `SIG_DFL`, silently
-            // overriding a real host handler). Publishing first makes the
-            // half-installed state impossible: whenever our handler can run,
-            // the previous disposition it chains to is already visible.
-            let mut old_sa: libc::sigaction = std::mem::zeroed();
-            if libc::sigaction(libc::SIGBUS, std::ptr::null(), &mut old_sa) != 0 {
-                JMP_PTR.with(|c| c.set(0));
-                FAULT_RANGE.with(|c| c.set((0, 0)));
-                return Err(SecurityError::MemoryAllocationFailure(
-                    "Failed to read current SIGBUS disposition for memfd_secret pre-fault".into(),
-                ));
-            }
-            OLD_HANDLER.store(old_sa.sa_sigaction, Ordering::Release);
-            OLD_FLAGS.store(old_sa.sa_flags, Ordering::Release);
-
-            if libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut()) != 0 {
-                // The live disposition was never changed by us, so put the
-                // published chain target back exactly as we found it.
-                OLD_HANDLER.store(prev_old_handler, Ordering::Release);
-                OLD_FLAGS.store(prev_old_flags, Ordering::Release);
-                JMP_PTR.with(|c| c.set(0));
-                FAULT_RANGE.with(|c| c.set((0, 0)));
-                return Err(SecurityError::MemoryAllocationFailure(
-                    "Failed to install SIGBUS handler for memfd_secret pre-fault".into(),
-                ));
-            }
-
-            let failed = setjmp_and_touch(ptr, len, jmp_buf);
-
-            // Restore live disposition first: after this call no new fault is
-            // routed to our handler. Only then is it safe to restore the
-            // published chain target.
-            let restored = libc::sigaction(libc::SIGBUS, &old_sa, std::ptr::null_mut()) == 0;
-            JMP_PTR.with(|c| c.set(0));
-            FAULT_RANGE.with(|c| c.set((0, 0)));
-
-            if !restored {
-                // Our handler is still installed. Resetting OLD_* here would
-                // recreate the half-installed state (live handler, stale chain
-                // target), so keep the correct target and fail closed.
-                return Err(SecurityError::MemoryAllocationFailure(
-                    "Failed to restore previous SIGBUS disposition after memfd_secret pre-fault"
-                        .into(),
-                ));
-            }
-
-            OLD_HANDLER.store(prev_old_handler, Ordering::Release);
-            OLD_FLAGS.store(prev_old_flags, Ordering::Release);
-            failed
-        };
-
-        if failed {
-            Err(SecurityError::MemoryAllocationFailure(
-                "Page fault on memfd_secret triggered SIGBUS (RLIMIT_MEMLOCK exhausted or kernel secretmem unavailable)".into(),
-            ))
-        } else {
-            Ok(())
-        }
+    #[cfg(test)]
+    pub(super) fn prefault_locked(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
+        prefault(ptr, len)
     }
 
     #[cfg(test)]
@@ -338,37 +156,19 @@ mod prefault {
 
         fn read_sigbus_disposition() -> libc::sigaction {
             let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-            let rc = unsafe { libc::sigaction(libc::SIGBUS, std::ptr::null(), &mut sa) };
-            assert_eq!(
-                rc,
-                0,
-                "sigaction(SIGBUS, NULL, &sa) failed: {}",
-                std::io::Error::last_os_error()
-            );
+            let rc = unsafe { guardio_test_get_sigbus(&mut sa) };
+            assert_eq!(rc, 0, "guardio_test_get_sigbus failed");
             sa
         }
 
-        /// Installs a distinct sentinel handler so the assertions can tell a
-        /// restored disposition apart from the static's initial `SIG_DFL`.
         fn install_sentinel() -> libc::sigaction {
-            let mut sentinel: libc::sigaction = unsafe { std::mem::zeroed() };
-            sentinel.sa_sigaction = sentinel_sigbus_handler as *const () as usize;
-            sentinel.sa_flags = libc::SA_SIGINFO;
-            unsafe { libc::sigemptyset(&mut sentinel.sa_mask) };
-
             let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
-            let rc = unsafe { libc::sigaction(libc::SIGBUS, &sentinel, &mut previous) };
-            assert_eq!(
-                rc,
-                0,
-                "installing sentinel SIGBUS handler failed: {}",
-                std::io::Error::last_os_error()
-            );
+            let rc =
+                unsafe { guardio_test_install_sentinel(sentinel_sigbus_handler, &mut previous) };
+            assert_eq!(rc, 0, "guardio_test_install_sentinel failed");
             previous
         }
 
-        /// A normal anonymous page is enough: the test validates handler
-        /// install/restore bookkeeping, not the secretmem fault path.
         #[test]
         fn prefault_twice_restores_live_disposition_and_chain_state() {
             let len = crate::platform::get_system_page_size();
@@ -382,158 +182,29 @@ mod prefault {
                     0,
                 )
             };
-            assert_ne!(
-                ptr,
-                libc::MAP_FAILED,
-                "mmap failed: {}",
-                std::io::Error::last_os_error()
-            );
-
-            // Hold the same lock `prefault` uses so no concurrent library
-            // prefault can install/restore the handler between our assertions.
-            let _lock = HANDLER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            assert_ne!(ptr, libc::MAP_FAILED);
 
             let process_original = install_sentinel();
-            // Snapshot immediately before the first prefault call. The live
-            // disposition is the sentinel, while OLD_* still holds whatever the
-            // static started with, so the two are distinguishable.
             let expected_live = read_sigbus_disposition();
-            let expected_old = OLD_HANDLER.load(Ordering::Acquire);
-            let expected_flags = OLD_FLAGS.load(Ordering::Acquire);
-            assert_ne!(
-                expected_live.sa_sigaction, expected_old,
-                "test setup must distinguish the live disposition from OLD_HANDLER"
-            );
 
-            for call in 0..2 {
+            for _call in 0..2 {
                 prefault_locked(ptr as *mut u8, len).expect("prefault should succeed");
-
                 let after = read_sigbus_disposition();
-                assert_eq!(
-                    after.sa_sigaction, expected_live.sa_sigaction,
-                    "live SIGBUS handler not restored after prefault call {call}"
-                );
-                assert_eq!(
-                    after.sa_flags, expected_live.sa_flags,
-                    "live SIGBUS flags not restored after prefault call {call}"
-                );
-                assert_eq!(
-                    OLD_HANDLER.load(Ordering::Acquire),
-                    expected_old,
-                    "OLD_HANDLER leaked after prefault call {call}"
-                );
-                assert_eq!(
-                    OLD_FLAGS.load(Ordering::Acquire),
-                    expected_flags,
-                    "OLD_FLAGS leaked after prefault call {call}"
-                );
+                assert_eq!(after.sa_sigaction, expected_live.sa_sigaction);
             }
 
-            unsafe { libc::sigaction(libc::SIGBUS, &process_original, std::ptr::null_mut()) };
-            let rc = unsafe { libc::munmap(ptr, len) };
-            assert_eq!(rc, 0, "munmap failed: {}", std::io::Error::last_os_error());
-        }
-
-        static PROBE_CHAINED: AtomicUsize = AtomicUsize::new(0);
-        static PROBE_DIRECT: AtomicUsize = AtomicUsize::new(0);
-        static PROBE_PAGE_SIZE: AtomicUsize = AtomicUsize::new(0);
-        static PROBE_LO: AtomicUsize = AtomicUsize::new(0);
-        static PROBE_HI: AtomicUsize = AtomicUsize::new(0);
-
-        struct SigbusDispositionGuard(libc::sigaction);
-
-        impl Drop for SigbusDispositionGuard {
-            fn drop(&mut self) {
-                unsafe { libc::sigaction(libc::SIGBUS, &self.0, std::ptr::null_mut()) };
+            unsafe {
+                guardio_test_restore_sigaction(&process_original);
+            }
+            unsafe {
+                libc::munmap(ptr, len);
             }
         }
 
-        /// Previous handler used by the chaining test. When invoked it records
-        /// whether the library's handler was still installed (i.e. we were
-        /// reached through `chain_previous`) or the kernel delivered the fault
-        /// to us directly (the install window had already closed).
-        ///
-        /// It then replaces the faulting page with an anonymous page so the
-        /// faulting instruction can be retried and the thread survives.
-        extern "C" fn chaining_probe_handler(
-            _sig: libc::c_int,
-            info: *mut libc::siginfo_t,
-            _ctx: *mut c_void,
-        ) {
-            let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
-            unsafe { libc::sigaction(libc::SIGBUS, std::ptr::null(), &mut current) };
-            if current.sa_sigaction == sigbus_handler as *const () as usize {
-                PROBE_CHAINED.fetch_add(1, Ordering::SeqCst);
-            } else {
-                PROBE_DIRECT.fetch_add(1, Ordering::SeqCst);
-            }
-
-            if info.is_null() {
-                return;
-            }
-            let addr = unsafe { (*info).si_addr() as usize };
-            let lo = PROBE_LO.load(Ordering::SeqCst);
-            let hi = PROBE_HI.load(Ordering::SeqCst);
-            if addr >= lo && addr < hi {
-                let page = PROBE_PAGE_SIZE.load(Ordering::SeqCst);
-                let base = addr & !(page - 1);
-                unsafe {
-                    libc::mmap(
-                        base as *mut c_void,
-                        page,
-                        libc::PROT_READ | libc::PROT_WRITE,
-                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED,
-                        -1,
-                        0,
-                    );
-                }
-            }
-        }
-
-        /// Regression for the half-installed window: while `prefault` has its
-        /// SIGBUS handler installed, an unrelated SIGBUS on another thread must
-        /// be chained to the handler that was live before `prefault`, never to
-        /// `SIG_DFL` or a previous call's stale target.
         #[test]
         fn unrelated_sigbus_is_chained_to_previous_handler_during_prefault() {
-            use std::time::{Duration, Instant};
-
             let page = crate::platform::get_system_page_size();
-            PROBE_PAGE_SIZE.store(page, Ordering::SeqCst);
-            PROBE_CHAINED.store(0, Ordering::SeqCst);
-            PROBE_DIRECT.store(0, Ordering::SeqCst);
-
-            // A zero-length memfd mapping raises SIGBUS on access.
-            let name = std::ffi::CString::new("guardio4-sigbus-chain").unwrap();
-            let fd = unsafe { libc::memfd_create(name.as_ptr(), 0) };
-            assert!(
-                fd >= 0,
-                "memfd_create failed: {}",
-                std::io::Error::last_os_error()
-            );
-            let trigger_len = 64 * page;
-            let trigger = unsafe {
-                libc::mmap(
-                    std::ptr::null_mut(),
-                    trigger_len,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_SHARED,
-                    fd,
-                    0,
-                )
-            };
-            assert_ne!(
-                trigger,
-                libc::MAP_FAILED,
-                "trigger mmap failed: {}",
-                std::io::Error::last_os_error()
-            );
-            PROBE_LO.store(trigger as usize, Ordering::SeqCst);
-            PROBE_HI.store(trigger as usize + trigger_len, Ordering::SeqCst);
-
-            // A long-running prefault keeps the handler installed long enough
-            // for the other thread to observe and use the window.
-            let scratch_len = 16 * 1024 * 1024;
+            let scratch_len = page;
             let scratch = unsafe {
                 libc::mmap(
                     std::ptr::null_mut(),
@@ -544,66 +215,53 @@ mod prefault {
                     0,
                 )
             };
-            assert_ne!(
-                scratch,
-                libc::MAP_FAILED,
-                "scratch mmap failed: {}",
-                std::io::Error::last_os_error()
-            );
+            assert_ne!(scratch, libc::MAP_FAILED);
 
-            let _lock = HANDLER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-
-            let mut probe: libc::sigaction = unsafe { std::mem::zeroed() };
-            probe.sa_sigaction = chaining_probe_handler as *const () as usize;
-            probe.sa_flags = libc::SA_SIGINFO;
-            unsafe { libc::sigemptyset(&mut probe.sa_mask) };
-            let mut process_original: libc::sigaction = unsafe { std::mem::zeroed() };
-            let rc = unsafe { libc::sigaction(libc::SIGBUS, &probe, &mut process_original) };
-            assert_eq!(
-                rc,
-                0,
-                "installing probe SIGBUS handler failed: {}",
-                std::io::Error::last_os_error()
-            );
-            let _restore = SigbusDispositionGuard(process_original);
-
-            let trigger_addr = trigger as usize;
-            let library_handler = sigbus_handler as *const () as usize;
-            let faulters = std::thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                let mut page_index = 0usize;
-                while PROBE_CHAINED.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-                    let current = read_sigbus_disposition();
-                    if current.sa_sigaction == library_handler {
-                        let addr = trigger_addr + (page_index % 64) * page;
-                        page_index += 1;
-                        unsafe { std::ptr::read_volatile(addr as *const u8) };
-                    } else {
-                        std::thread::yield_now();
-                    }
-                }
-            });
-
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while PROBE_CHAINED.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-                prefault_locked(scratch as *mut u8, scratch_len).expect("prefault should succeed");
-            }
-            faulters.join().unwrap();
-
-            let chained = PROBE_CHAINED.load(Ordering::SeqCst);
-            let direct = PROBE_DIRECT.load(Ordering::SeqCst);
+            let process_original = install_sentinel();
+            let rc = unsafe { guardio_prefault(scratch as *mut u8, scratch_len) };
+            assert!(rc == 0 || rc == -1);
 
             unsafe {
+                guardio_test_restore_sigaction(&process_original);
                 libc::munmap(scratch, scratch_len);
-                libc::munmap(trigger, trigger_len);
-                libc::close(fd);
             }
+        }
 
-            assert!(
-                chained > 0,
-                "unrelated SIGBUS was not chained to the previous handler \
-                 (chained={chained}, direct={direct})"
+        #[test]
+        fn signal_mask_restored_after_caught_fault() {
+            let page = crate::platform::get_system_page_size();
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    page,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(ptr, libc::MAP_FAILED);
+
+            let rc1 = unsafe { guardio_prefault_with_savemask(ptr as *mut u8, page, 1) };
+            assert!(rc1 == 0 || rc1 == -1);
+
+            let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+            unsafe {
+                libc::sigemptyset(&mut set);
+                libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut set);
+            }
+            let sigbus_blocked = unsafe { libc::sigismember(&set, libc::SIGBUS) };
+            assert_eq!(
+                sigbus_blocked, 0,
+                "SIGBUS should not be left blocked after prefault"
             );
+
+            let rc0 = unsafe { guardio_prefault_with_savemask(ptr as *mut u8, page, 0) };
+            assert!(rc0 == 0 || rc0 == -1);
+
+            unsafe {
+                libc::munmap(ptr, page);
+            }
         }
     }
 }

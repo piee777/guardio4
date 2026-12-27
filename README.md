@@ -36,7 +36,7 @@ guardio4 is engineered to **minimize plaintext exposure windows and reduce the a
 
 - **At-Rest AEAD Ciphertext**: Sensitive data resides at rest as ChaCha20-Poly1305 ciphertext (in an `mlock`-pinned heap buffer), authenticated with a 128-bit Poly1305 tag and bound to container registration IDs via Associated Data (AAD). Transient plaintext still exists during scoped access, as described above.
 - **Transient Scoped Reconstruction**: Plaintext is reconstructed only for the microsecond duration of a closure (`with_read`, `with_secret_view`), followed by volatile zeroization (`zeroize`).
-- **Exclusion from Core Dumps**: `libc::madvise(..., MADV_DONTDUMP)` requests exclusion of ciphertext and keystore pages from core dumps. Verified on real core dumps via `coredumpctl`.
+- **Exclusion from Core Dumps**: on the default `mmap` backend, `libc::madvise(..., MADV_DONTDUMP)` requests exclusion of ciphertext and keystore pages from core dumps; the test suite verifies this through the library's own `platform::exclude_from_core_dump` path with a real `ShieldedKeyStore`, not only through a direct `madvise` call. The experimental `memfd_secret` backend does not rely on `madvise`: the kernel marks the secretmem VMA with `VM_DONTDUMP` when it is created. Both mechanisms are verified against real core dumps via `coredumpctl`.
 - **Physical Memory Pinning**: Backing pages are locked into physical RAM via `libc::mlock` to prevent unencrypted disk swapfile persistence.
 - **Process Hardening**: `platform::harden_process()` invokes `prctl(PR_SET_DUMPABLE, 0)`, preventing same-UID non-root processes from opening `/proc/<pid>/mem` (`EACCES`) and suppressing core dumps entirely.
 
@@ -46,7 +46,7 @@ guardio4 is engineered to **minimize plaintext exposure windows and reduce the a
 
 ## 3. Dual Keystore Backends: `mmap` vs `memfd_secret`
 
-guardio4 provides two keystore backends with distinct OS guarantees:
+guardio4 provides two keystore backends with distinct OS properties:
 
 | Security Vector | Default Backend (`mmap + PROT_NONE`) | Experimental Backend (`memfd_secret(2)`) |
 | :--- | :--- | :--- |
@@ -105,13 +105,23 @@ guardio4 enforces its memory protection invariants across platforms through the 
 
 ## 5. Verified Test Suite & Tooling Status
 
-- **Native Test Suite**: **67 native tests** passing under default features; **72 native tests** with `--features secretmem`; **71 / 76** respectively when the opt-in `test-hooks` feature is also enabled.
-- **Compile-Fail Doc Tests**: **12 compile-fail doc tests** passing (verifying static compile-time rejection of uninitialized padding bytes, references, raw pointers, and non-POD types).
-- **Total Tests**: **79 tests** (default) / **84 tests** (`secretmem`) / **83 tests** (`test-hooks`) / **88 tests** (`secretmem,test-hooks`), 100% passing across **14 compiled test binaries** (1 lib unit test binary + 1 main binary + 12 integration test binaries).
+- **Native Test Suite**: **68 native tests** under default features; **77 native tests** with `--features secretmem`; **72 / 81** respectively when the opt-in `test-hooks` feature is also enabled.
+- **Compile-Fail Doc Tests**: **12 compile-fail doc tests** (verifying static compile-time rejection of uninitialized padding bytes, references, raw pointers, and non-POD types).
+- **Total Tests**: **80 tests** (default) / **89 tests** (`secretmem`) / **84 tests** (`test-hooks`) / **93 tests** (`secretmem,test-hooks`) across **14 compiled test binaries** (1 lib unit test binary + 1 main binary + 12 integration test binaries). All listed tests passed on the measurement host; exact counts and pass status can vary with kernel features, ptrace policy, and available tooling (see the limitations below).
 - **`test-hooks` Feature**: Instrumentation-only feature required by the two in-flight exposure sampler tests. It intentionally publishes reconstructed key bytes to the test harness and must never be enabled in a production build; default builds contain no such copy.
-- **Miri Dynamic Verification**: Verified on pure-Rust logic (`tests/protected_value_soundness.rs`: 9/9 passing under `-Zmiri-disable-isolation`), confirming zero undefined behavior in representation validation (`bool`, `char`, `NonZero*`) and zero-padding struct layout. Virtual memory FFI syscalls are not supported by Miri.
-- **AddressSanitizer (ASan)**: Executed with `RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu` with exit code 0. ASan confirmed zero memory leaks, use-after-free, or buffer overflows.
-- **Linters & Supply Chain**: Clippy `-D warnings` clean across all targets and features. `cargo deny check` verified: `advisories ok, bans ok, licenses ok, sources ok`.
+- **Miri Dynamic Verification (2026-11-30)**: `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --test protected_value_soundness -- --skip test_secret_view_mitigates_plaintext_copy_escape` passed **8/8** pure-Rust tests, covering representation validation (`bool`, `char`, `NonZero*`) and zero-padding struct layout. The skipped test constructs a real `ProtectedMemory` and calls `mmap`/`mprotect`; Miri explicitly rejects those FFI/syscall operations, so it cannot validate the virtual-memory backend or the SIGBUS pre-fault path.
+- **AddressSanitizer (ASan) (2026-11-30)**: Full default-suite rerun did **not** complete: the build succeeded and 9 lib tests passed, but `tests/adversarial_break_tests.rs` had one failure (`test_adversarial_madv_dontdump_real_core_dump_behavior`, where both `normal_in_core` and `dontdump_in_core` were true under ASan) and two subsequent tests stalled; the run was terminated. A targeted rerun of `protected_value_soundness`, `cryptographic_security`, and `fuzz_and_invariants` passed **21/21** with no ASan report. The earlier full-suite ASan claim is therefore historical and is not revalidated by this pass.
+- **Linters & Supply Chain (2026-11-30)**: Clippy `-D warnings` passed across default and `secretmem` targets; `cargo deny check` passed with `advisories ok, bans ok, licenses ok, sources ok`.
+
+### Known Test-Suite Limitations
+
+- **Miri covers only pure-Rust logic.** The `protected_value_soundness` subset does not model `mmap`, `mprotect`, `mlock`, `memfd_secret`, `sigaction`, or the `SIGBUS` pre-fault path. A clean Miri run is not evidence that those FFI and signal paths are free of undefined behavior.
+- **The full ASan suite is not continuously green.** The last full default-feature ASan run did not complete (one core-dump test failed under ASan and two later tests stalled); a targeted subset passed 21/21 with no ASan report. Treat ASan coverage as partial.
+- **Core-dump tests are environment-dependent.** The `coredumpctl`-based tests skip their assertions when a core cannot be extracted. Results depend on `systemd-coredump`, `kernel.core_pattern`, `RLIMIT_CORE`, and container/seccomp policy.
+- **Several adversarial tests require Linux facilities.** Results depend on the kernel version, `memfd_secret` availability (`secretmem.enable` on kernels before 6.5), Yama `ptrace_scope`, and the container's allowed syscalls. Tests may return early instead of exercising the target behavior on unsupported hosts.
+- **Some tests use `fork()` in a multithreaded harness.** Remaining uses are tracked in the issue noted in `docs/THREAT_MODEL.md`; they are a test-harness risk, not a library API guarantee.
+- **`test-hooks` is instrumentation-only.** It can expose reconstructed key bytes to the harness and must never be enabled in a production or release build.
+- **Counts are feature- and host-dependent.** The numbers above are a snapshot from 2026-11-30 on Linux x86_64; re-run the commands listed in the report rather than treating them as invariant.
 
 ---
 

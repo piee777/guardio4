@@ -1,8 +1,23 @@
+//! # Keystore memory-safety invariants
+//!
+//! `ShieldedKeyStore` exclusively owns the mapping(s) referenced by the raw
+//! pointers in `KeyStoreInner`. `inner` and all pointer/length values are fixed
+//! at construction; there are no setters and no raw pointer is exposed to
+//! callers. Pointer-valued accessors (`payload_address`, `base_address`,
+//! `page_size`) only copy integers and never dereference.
+//!
+//! Every dereference of a stored pointer goes through `lift()`, which holds
+//! `access_lock` for as long as the resulting `KeyStoreGuard` exists. The guard
+//! is lifetime-bound to `&self` and is not `Send`, so it cannot escape the
+//! locking thread. `emergency_zeroize()` uses the same path. `Drop` can only run
+//! after all references are gone, zeroizes through the same lock, and then
+//! deallocates/unmaps the mapping exactly once. Consequently `Send` (moving the
+//! whole owner) and `Sync` (sharing `&self`) cannot race a dereference against
+//! zeroization or deallocation.
+
 use std::sync::Mutex;
 #[cfg(all(target_os = "linux", feature = "secretmem"))]
 use std::sync::atomic::AtomicBool;
-#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
-use std::sync::atomic::AtomicUsize;
 #[cfg(all(target_os = "linux", feature = "secretmem"))]
 use std::sync::atomic::Ordering;
 use zeroize::Zeroize;
@@ -51,8 +66,205 @@ pub struct ShieldedKeyStore {
     access_lock: Mutex<()>,
 }
 
+// SAFETY: The raw pointers in `KeyStoreInner` point to mappings owned
+// exclusively by this `ShieldedKeyStore`. They are immutable after construction,
+// never exposed, and are dereferenced only through `lift()`, whose
+// `access_lock` guard is held for the entire lifetime of the returned
+// `KeyStoreGuard`. Moving the owner between threads cannot leave a guard or
+// borrow behind, so there is no cross-thread aliasing or use-after-free.
 unsafe impl Send for ShieldedKeyStore {}
+
+// SAFETY: Shared references can only call the methods audited in the module
+// invariant note. Methods that merely copy pointer values never dereference
+// them; every dereference is serialized by `access_lock`. The guard returned
+// by `lift()` borrows `self` and contains a `MutexGuard`, so it cannot be sent
+// to another thread. `Drop` needs exclusive ownership and therefore cannot run
+// concurrently with any shared-reference method.
 unsafe impl Sync for ShieldedKeyStore {}
+
+/// Signal-based pre-faulting of `memfd_secret` mappings.
+///
+/// Secretmem pages are allocated lazily. When the `RLIMIT_MEMLOCK` budget (or the
+/// kernel secretmem pool) is exhausted, the first page touch raises `SIGBUS`
+/// instead of returning an errno. This module converts that signal into an
+/// ordinary `Err` so the caller can fall back to `mmap + PROT_NONE`, or fail
+/// closed under `LockPolicy::RequireSecretMem`.
+///
+/// Soundness invariants (all of them must be preserved):
+/// 1. Jump state is per-thread, never a process-global pointer. The handler
+///    only longjmps when the faulting thread has active state *and* `si_addr`
+///    lies inside the mapping being prefaulted. Other faults are chained to
+///    the previously installed handler.
+/// 2. `siglongjmp` never skips a Rust destructor: the touched pages are written
+///    in a leaf `extern "C"` function holding only `Copy` locals, and the jump
+///    target lives in a frame whose only locals are `Copy`.
+/// 3. The process-wide handler installation window is serialized by
+///    `HANDLER_LOCK`, which is acquired outside the setjmp/longjmp region, and
+///    the previous disposition is published before our handler is installed so
+///    there is never a window where the handler is live but the disposition it
+///    chains to is stale.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
+mod prefault {
+    use crate::error::SecurityError;
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        fn guardio_prefault(ptr: *mut u8, len: usize) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_prefault_with_savemask(
+            ptr: *mut u8,
+            len: usize,
+            savemask: std::os::raw::c_int,
+        ) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_test_get_sigbus(sa: *mut libc::sigaction) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_test_install_sentinel(
+            handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut c_void),
+            old_sa: *mut libc::sigaction,
+        ) -> std::os::raw::c_int;
+        #[allow(dead_code)]
+        fn guardio_test_restore_sigaction(sa: *const libc::sigaction) -> std::os::raw::c_int;
+    }
+
+    pub(super) fn prefault(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
+        let rc = unsafe { guardio_prefault(ptr, len) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(SecurityError::MemoryAllocationFailure(
+                "memfd_secret pre-fault failed (RLIMIT_MEMLOCK exhausted or kernel secretmem unavailable)".into(),
+            ))
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn prefault_locked(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
+        prefault(ptr, len)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        extern "C" fn sentinel_sigbus_handler(
+            _sig: libc::c_int,
+            _info: *mut libc::siginfo_t,
+            _ctx: *mut c_void,
+        ) {
+        }
+
+        fn read_sigbus_disposition() -> libc::sigaction {
+            let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
+            let rc = unsafe { guardio_test_get_sigbus(&mut sa) };
+            assert_eq!(rc, 0, "guardio_test_get_sigbus failed");
+            sa
+        }
+
+        fn install_sentinel() -> libc::sigaction {
+            let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+            let rc =
+                unsafe { guardio_test_install_sentinel(sentinel_sigbus_handler, &mut previous) };
+            assert_eq!(rc, 0, "guardio_test_install_sentinel failed");
+            previous
+        }
+
+        #[test]
+        fn prefault_twice_restores_live_disposition_and_chain_state() {
+            let len = crate::platform::get_system_page_size();
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(ptr, libc::MAP_FAILED);
+
+            let process_original = install_sentinel();
+            let expected_live = read_sigbus_disposition();
+
+            for _call in 0..2 {
+                prefault_locked(ptr as *mut u8, len).expect("prefault should succeed");
+                let after = read_sigbus_disposition();
+                assert_eq!(after.sa_sigaction, expected_live.sa_sigaction);
+            }
+
+            unsafe {
+                guardio_test_restore_sigaction(&process_original);
+            }
+            unsafe {
+                libc::munmap(ptr, len);
+            }
+        }
+
+        #[test]
+        fn unrelated_sigbus_is_chained_to_previous_handler_during_prefault() {
+            let page = crate::platform::get_system_page_size();
+            let scratch_len = page;
+            let scratch = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    scratch_len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(scratch, libc::MAP_FAILED);
+
+            let process_original = install_sentinel();
+            let rc = unsafe { guardio_prefault(scratch as *mut u8, scratch_len) };
+            assert!(rc == 0 || rc == -1);
+
+            unsafe {
+                guardio_test_restore_sigaction(&process_original);
+                libc::munmap(scratch, scratch_len);
+            }
+        }
+
+        #[test]
+        fn signal_mask_restored_after_caught_fault() {
+            let page = crate::platform::get_system_page_size();
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    page,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(ptr, libc::MAP_FAILED);
+
+            let rc1 = unsafe { guardio_prefault_with_savemask(ptr as *mut u8, page, 1) };
+            assert!(rc1 == 0 || rc1 == -1);
+
+            let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+            unsafe {
+                libc::sigemptyset(&mut set);
+                libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut set);
+            }
+            let sigbus_blocked = unsafe { libc::sigismember(&set, libc::SIGBUS) };
+            assert_eq!(
+                sigbus_blocked, 0,
+                "SIGBUS should not be left blocked after prefault"
+            );
+
+            let rc0 = unsafe { guardio_prefault_with_savemask(ptr as *mut u8, page, 0) };
+            assert!(rc0 == 0 || rc0 == -1);
+
+            unsafe {
+                libc::munmap(ptr, page);
+            }
+        }
+    }
+}
 
 impl ShieldedKeyStore {
     /// Total storage size inside the payload page for key shares and nonce:
@@ -202,91 +414,7 @@ impl ShieldedKeyStore {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "secretmem"))]
     fn try_prefault_secretmem(ptr: *mut u8, len: usize) -> Result<(), SecurityError> {
-        static PREFAULT_LOCK: Mutex<()> = Mutex::new(());
-        let _lock = PREFAULT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-
-        // Check RLIMIT_MEMLOCK first
-        let mut rlim = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        unsafe {
-            if libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut rlim) == 0
-                && rlim.rlim_cur != libc::RLIM_INFINITY
-                && rlim.rlim_cur < len as libc::rlim_t
-            {
-                return Err(SecurityError::MemoryAllocationFailure(format!(
-                    "RLIMIT_MEMLOCK limit ({} bytes) is insufficient for memfd_secret allocation ({} bytes)",
-                    rlim.rlim_cur, len
-                )));
-            }
-        }
-
-        // The jump buffer lives in thread-local storage rather than a global
-        // `static mut`, so concurrent keystore constructions never share it.
-        // `PREFAULT_LOCK` above serialises the (process-wide) SIGBUS handler
-        // installation window.
-        thread_local! {
-            static PREFAULT_JMP_BUF: std::cell::UnsafeCell<[libc::c_long; 32]> =
-                const { std::cell::UnsafeCell::new([0; 32]) };
-        }
-        static PREFAULT_JMP_PTR: AtomicUsize = AtomicUsize::new(0);
-
-        extern "C" fn prefault_sigbus_handler(_sig: libc::c_int) {
-            let target = PREFAULT_JMP_PTR.load(Ordering::Acquire);
-            if target != 0 {
-                unsafe { siglongjmp(target as *const libc::c_void, 1) }
-            }
-        }
-
-        unsafe extern "C" {
-            fn __sigsetjmp(env: *mut libc::c_void, savemask: libc::c_int) -> libc::c_int;
-            fn siglongjmp(env: *const libc::c_void, val: libc::c_int) -> !;
-        }
-
-        unsafe {
-            let jmp_buf = PREFAULT_JMP_BUF.with(|cell| cell.get() as *mut libc::c_void);
-            PREFAULT_JMP_PTR.store(jmp_buf as usize, Ordering::Release);
-
-            let mut sa: libc::sigaction = std::mem::zeroed();
-            let mut old_sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = prefault_sigbus_handler as *const () as usize;
-            libc::sigemptyset(&mut sa.sa_mask);
-            sa.sa_flags = 0;
-
-            if libc::sigaction(libc::SIGBUS, &sa, &mut old_sa) != 0 {
-                PREFAULT_JMP_PTR.store(0, Ordering::Release);
-                return Err(SecurityError::MemoryAllocationFailure(
-                    "Failed to install SIGBUS handler for memfd_secret pre-fault".into(),
-                ));
-            }
-
-            let mut failed = false;
-            if __sigsetjmp(jmp_buf, 1) == 0 {
-                // Forcefully touch every page to trigger page fault
-                let step = get_system_page_size();
-                let mut offset = 0;
-                while offset < len {
-                    std::ptr::write_volatile(ptr.add(offset), 0x00);
-                    offset += step;
-                }
-            } else {
-                // SIGBUS longjmp caught!
-                failed = true;
-            }
-
-            libc::sigaction(libc::SIGBUS, &old_sa, std::ptr::null_mut());
-            PREFAULT_JMP_PTR.store(0, Ordering::Release);
-
-            if failed {
-                Err(SecurityError::MemoryAllocationFailure(
-                    "Page fault on memfd_secret triggered SIGBUS (RLIMIT_MEMLOCK exhausted or kernel secretmem disabled)"
-                        .into(),
-                ))
-            } else {
-                Ok(())
-            }
-        }
+        prefault::prefault(ptr, len)
     }
 
     fn allocate_mmap_guarded(

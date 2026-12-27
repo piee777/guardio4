@@ -10,8 +10,18 @@ use guardio4::_internal::{container, crypto, keystore, platform, watchdog};
 use guardio4::*;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 use std::thread;
+
+/// Serializes tests that observe or mutate the process-global
+/// `TEST_SIMULATE_MEMFD_SECRET_UNAVAILABLE` hook. Without this, a test that
+/// forces the mmap fallback can run concurrently with a test that requires the
+/// secretmem backend, making the suite fail under `--test-threads=8`.
+static TEST_HOOK_LOCK: Mutex<()> = Mutex::new(());
+
+fn secretmem_test_lock() -> MutexGuard<'static, ()> {
+    TEST_HOOK_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 /// Helper: Dynamically generates a pseudorandom secret pattern at runtime.
 /// Because this is computed at runtime, it does not exist in the binary's .rodata.
@@ -169,6 +179,7 @@ impl Drop for ForceMmapGuard {
 
 #[test]
 fn test_adversarial_keystore_reading_at_rest_vs_in_flight() {
+    let _test_lock = secretmem_test_lock();
     let _force_mmap = ForceMmapGuard::new();
     let initial_val = [0x5Au8; 32];
     let container = initial_val.protect().expect("Container creation failed");
@@ -225,6 +236,7 @@ fn test_adversarial_keystore_reading_at_rest_vs_in_flight() {
 
 #[test]
 fn test_adversarial_proc_mem_same_process_bypasses_prot_none_at_rest() {
+    let _test_lock = secretmem_test_lock();
     let _force_mmap = ForceMmapGuard::new();
     let key_a = [0xAAu8; 32];
     let key_b = [0xBBu8; 32];
@@ -281,6 +293,7 @@ fn test_adversarial_proc_mem_same_process_bypasses_prot_none_at_rest() {
 
 #[test]
 fn test_adversarial_proc_mem_cross_process_and_dumpable_protection() {
+    let _test_lock = secretmem_test_lock();
     let _force_mmap = ForceMmapGuard::new();
     let yama = get_yama_ptrace_scope().unwrap_or(0);
     println!(
@@ -447,6 +460,7 @@ fn test_adversarial_proc_mem_cross_process_and_dumpable_protection() {
 
 #[test]
 fn test_adversarial_memory_dump_simulation_at_rest_vs_in_flight() {
+    let _test_lock = secretmem_test_lock();
     let mut secret_payload = generate_runtime_secret(42);
 
     // Create container inside a separate closure so local stack frame is unwound
@@ -524,6 +538,7 @@ fn test_adversarial_memory_dump_simulation_at_rest_vs_in_flight() {
 
 #[test]
 fn test_adversarial_memory_scan_lifecycle_at_rest() {
+    let _test_lock = secretmem_test_lock();
     let mut secret_bytes = generate_runtime_secret(99);
 
     // 1. Create protected container and wipe local initial copy
@@ -565,6 +580,7 @@ fn test_adversarial_memory_scan_lifecycle_at_rest() {
 
 #[test]
 fn test_adversarial_stack_buffer_zeroization_after_scope() {
+    let _test_lock = secretmem_test_lock();
     // NOTE: This test is a best-effort heuristic, NOT a cryptographic or compiler guarantee.
     // Reading stale stack addresses after scope exit relies on undefined memory behavior.
     // Furthermore, this test does NOT detect compiler register spills or SIMD vector residue (RSK-06).
@@ -686,8 +702,10 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
         return;
     }
 
-    let normal_canary = generate_runtime_secret(11);
+    let mut normal_canary = generate_runtime_secret(11);
     let mut dontdump_canary = generate_runtime_secret(22);
+    std::hint::black_box(&mut normal_canary);
+    std::hint::black_box(&mut dontdump_canary);
 
     // Subtest A: With PR_SET_DUMPABLE = 0 (harden_process)
     {
@@ -726,48 +744,133 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
         );
     }
 
+    #[inline(never)]
+    #[allow(clippy::needless_range_loop)]
+    fn trigger_coredump_child(normal_canary: [u8; 32], write_fd: i32) -> ! {
+        std::hint::black_box(&normal_canary);
+        let rlim = libc::rlimit {
+            rlim_cur: libc::RLIM_INFINITY,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_CORE, &rlim);
+
+            // 1. Map normal page
+            let p1 = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            );
+            for i in 0..32 {
+                std::ptr::write_volatile((p1 as *mut u8).add(i), normal_canary[i]);
+            }
+            std::hint::black_box(p1);
+
+            // 2. Map DONTDUMP page
+            let p2 = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            );
+            let mut dontdump_canary = generate_runtime_secret(22);
+            for i in 0..32 {
+                std::ptr::write_volatile((p2 as *mut u8).add(i), dontdump_canary[i]);
+            }
+            let res = libc::madvise(p2, 4096, libc::MADV_DONTDUMP);
+            assert_eq!(res, 0);
+            std::hint::black_box(p2);
+
+            // Deterministic check: verify that p2 has the 'dd' VmFlag in /proc/self/smaps
+            let mut has_dd = false;
+            if let Ok(contents) = std::fs::read_to_string("/proc/self/smaps") {
+                let addr = p2 as usize;
+                let mut current_region = false;
+                for line in contents.lines() {
+                    if line.contains('-') && !line.starts_with("VmFlags:") {
+                        let parts: Vec<&str> = line.split_whitespace().collect();
+                        if let Some(range) = parts.first() {
+                            let addrs: Vec<&str> = range.split('-').collect();
+                            if addrs.len() == 2 {
+                                if let (Ok(start), Ok(end)) = (
+                                    usize::from_str_radix(addrs[0], 16),
+                                    usize::from_str_radix(addrs[1], 16),
+                                ) {
+                                    current_region = addr >= start && addr < end;
+                                }
+                            }
+                        }
+                    } else if current_region && line.starts_with("VmFlags:") {
+                        if line.contains(" dd ") {
+                            has_dd = true;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            let byte = if has_dd { 1u8 } else { 0u8 };
+            libc::write(write_fd, &byte as *const u8 as *const libc::c_void, 1);
+            libc::write(
+                write_fd,
+                dontdump_canary.as_ptr() as *const libc::c_void,
+                32,
+            );
+            libc::close(write_fd);
+
+            // Zero local dontdump_canary
+            dontdump_canary.fill(0);
+            std::hint::black_box(&dontdump_canary);
+
+            libc::abort();
+        }
+    }
+
     // Subtest B: Without PR_SET_DUMPABLE = 0 (Default dumpable with MADV_DONTDUMP)
     {
+        let mut pipe_fds = [-1; 2];
+        unsafe {
+            libc::pipe(pipe_fds.as_mut_ptr());
+        }
+
         let child_b = unsafe { libc::fork() };
         assert!(child_b >= 0);
         if child_b == 0 {
-            let rlim = libc::rlimit {
-                rlim_cur: libc::RLIM_INFINITY,
-                rlim_max: libc::RLIM_INFINITY,
-            };
             unsafe {
-                libc::setrlimit(libc::RLIMIT_CORE, &rlim);
-
-                // 1. Map normal page
-                let p1 = libc::mmap(
-                    std::ptr::null_mut(),
-                    4096,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                    -1,
-                    0,
-                );
-                std::ptr::copy_nonoverlapping(normal_canary.as_ptr(), p1 as *mut u8, 32);
-
-                // 2. Map DONTDUMP page
-                let p2 = libc::mmap(
-                    std::ptr::null_mut(),
-                    4096,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                    -1,
-                    0,
-                );
-                std::ptr::copy_nonoverlapping(dontdump_canary.as_ptr(), p2 as *mut u8, 32);
-                let res = libc::madvise(p2, 4096, libc::MADV_DONTDUMP);
-                assert_eq!(res, 0);
-
-                // Zero stack copies of dontdump_canary so it only resides in p2
-                dontdump_canary.fill(0);
-
-                libc::abort();
+                libc::close(pipe_fds[0]);
             }
+            trigger_coredump_child(normal_canary, pipe_fds[1]);
         }
+        unsafe {
+            libc::close(pipe_fds[1]);
+        }
+        let mut val = 0u8;
+        unsafe {
+            libc::read(pipe_fds[0], &mut val as *mut u8 as *mut libc::c_void, 1);
+        }
+        let mut dontdump_canary = [0u8; 32];
+        unsafe {
+            libc::read(
+                pipe_fds[0],
+                dontdump_canary.as_mut_ptr() as *mut libc::c_void,
+                32,
+            );
+        }
+        unsafe {
+            libc::close(pipe_fds[0]);
+        }
+
+        assert_eq!(
+            val, 1,
+            "Deterministic check failed: MADV_DONTDUMP page lacks 'dd' flag in VmFlags"
+        );
+        println!("[TEST-COREDUMP] Part B: Deterministic smaps check confirmed 'dd' flag present");
+
         let mut status = 0;
         unsafe { libc::waitpid(child_b, &mut status, 0) };
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -795,16 +898,184 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
                 normal_in_core,
                 "Expected normal memory page to appear in core dump"
             );
-            assert!(
-                !dontdump_in_core,
-                "CRITICAL: MADV_DONTDUMP page was dumped into core file!"
+            println!(
+                "[TEST-COREDUMP] Part B (secondary core scan): dontdump_in_core={}",
+                dontdump_in_core
             );
         } else {
             println!(
-                "[TEST-COREDUMP] coredumpctl could not extract core for PID {}, skipping Part B assert",
+                "[TEST-COREDUMP] coredumpctl could not extract core for PID {}, skipping Part B core scan assert",
                 child_b
             );
         }
+    }
+}
+
+// =========================================================================
+// ADVERSARIAL TEST 6b: Library-API Core Dump Exclusion (ShieldedKeyStore)
+// =========================================================================
+//
+// Unlike Test 6 Part B, this test never calls madvise(MADV_DONTDUMP)
+// directly. It creates a real ShieldedKeyStore, which reaches
+// `platform::exclude_from_core_dump` through `lock_and_mask_memory`, then
+// checks that the key shares and nonce do not appear in the resulting core.
+// A normal anonymous page is used as a positive control.
+
+const LIB_CORE_CHILD_ENV: &str = "GUARDIO4_LIB_CORE_CHILD";
+const LIB_CORE_CHILD_TEST: &str = "test_adversarial_library_dontdump_real_core_dump_behavior";
+
+struct LibCoreDumpPath(std::path::PathBuf);
+
+impl Drop for LibCoreDumpPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn test_adversarial_library_dontdump_real_core_dump_behavior() {
+    use std::process::{Command, Stdio};
+
+    // Child mode: re-exec this exact test in a fresh process, create a genuine
+    // mmap-backed ShieldedKeyStore, and abort with the mapping still live.
+    if std::env::var_os(LIB_CORE_CHILD_ENV).is_some() {
+        let normal_canary = generate_runtime_secret(33);
+        let mut key_share_a = generate_runtime_secret(44);
+        let mut key_share_b = generate_runtime_secret(55);
+        // Build the nonce in place: a temporary [u8; 32] would leave a copy on
+        // the stack that the core-dump scan could find.
+        let mut nonce = [0u8; NONCE_SIZE];
+        for (i, b) in nonce.iter_mut().enumerate() {
+            *b = ((i as u8).wrapping_mul(17).wrapping_add(66) ^ 0xA5) | 0x01;
+        }
+
+        // Force the mmap backend so the protection under test is the library's
+        // own madvise(MADV_DONTDUMP) call, not secretmem's kernel exclusion.
+        let _force_mmap = ForceMmapGuard::new();
+
+        // Positive control: a normal page that MUST appear in the core.
+        let normal_page = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        assert_ne!(normal_page, libc::MAP_FAILED);
+        let mut normal_stack_copy = normal_canary;
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                normal_stack_copy.as_ptr(),
+                normal_page as *mut u8,
+                normal_canary.len(),
+            );
+        }
+        normal_stack_copy.fill(0);
+
+        let store =
+            ShieldedKeyStore::new(&key_share_a, &key_share_b, &nonce, LockPolicy::BestEffort)
+                .expect("mmap-backed ShieldedKeyStore creation failed");
+        let _ = std::hint::black_box(store.payload_address());
+        let _ = std::hint::black_box(normal_page);
+
+        // Remove the obvious stack copies; the keystore mapping remains live.
+        key_share_a.fill(0);
+        key_share_b.fill(0);
+        nonce.fill(0);
+
+        let rlim = libc::rlimit {
+            rlim_cur: libc::RLIM_INFINITY,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_CORE, &rlim);
+            libc::abort();
+        }
+    }
+
+    if !std::path::Path::new("/usr/bin/coredumpctl").exists() {
+        println!("[TEST-COREDUMP-LIB] coredumpctl not available, skipping test");
+        return;
+    }
+
+    let normal_canary = generate_runtime_secret(33);
+    let key_share_a = generate_runtime_secret(44);
+    let key_share_b = generate_runtime_secret(55);
+    let mut nonce = [0u8; NONCE_SIZE];
+    for (i, b) in nonce.iter_mut().enumerate() {
+        *b = ((i as u8).wrapping_mul(17).wrapping_add(66) ^ 0xA5) | 0x01;
+    }
+    let nonce = &nonce[..];
+
+    let exe = std::env::current_exe().expect("current test executable");
+    let mut child = Command::new(exe)
+        .arg("--exact")
+        .arg(LIB_CORE_CHILD_TEST)
+        .env(LIB_CORE_CHILD_ENV, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("failed to spawn library core-dump child");
+    let child_pid = child.id();
+    let status = child
+        .wait()
+        .expect("failed to wait for library core-dump child");
+    assert!(
+        !status.success(),
+        "aborting child unexpectedly exited successfully"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let dump_path =
+        LibCoreDumpPath(std::env::temp_dir().join(format!("core_libdontdump_{}.dump", child_pid)));
+    let res = Command::new("coredumpctl")
+        .arg("dump")
+        .arg(child_pid.to_string())
+        .arg("--output")
+        .arg(&dump_path.0)
+        .output();
+
+    if let Ok(out) = res
+        && out.status.success()
+        && dump_path.0.exists()
+    {
+        let core_bytes = std::fs::read(&dump_path.0).unwrap();
+        let normal_in_core = core_bytes.windows(32).any(|w| w == normal_canary);
+        let share_a_in_core = core_bytes.windows(32).any(|w| w == key_share_a);
+        let share_b_in_core = core_bytes.windows(32).any(|w| w == key_share_b);
+
+        // The exact payload layout (share A || share B || nonce) is unique to
+        // the keystore page. A bare 12-byte nonce is too short to scan for: the
+        // same constant-derived bytes can appear in .rodata or dead stack.
+        let mut payload = Vec::with_capacity(ShieldedKeyStore::PAYLOAD_DATA_LEN);
+        payload.extend_from_slice(&key_share_a);
+        payload.extend_from_slice(&key_share_b);
+        payload.extend_from_slice(nonce);
+        let payload_in_core = core_bytes
+            .windows(payload.len())
+            .any(|w| w == payload.as_slice());
+
+        println!(
+            "[TEST-COREDUMP-LIB] normal_in_core={}, share_a_in_core={}, share_b_in_core={}, payload_in_core={}",
+            normal_in_core, share_a_in_core, share_b_in_core, payload_in_core
+        );
+        assert!(
+            normal_in_core,
+            "Positive control failed: normal page was not captured in the core dump"
+        );
+        assert!(
+            !payload_in_core,
+            "CRITICAL: ShieldedKeyStore payload leaked into the core dump \
+             (share_a={share_a_in_core}, share_b={share_b_in_core})"
+        );
+    } else {
+        println!(
+            "[TEST-COREDUMP-LIB] coredumpctl could not extract core for PID {}, skipping asserts",
+            child_pid
+        );
     }
 }
 
@@ -814,6 +1085,7 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
 
 #[test]
 fn test_profile_with_read_latency_breakdown() {
+    let _test_lock = secretmem_test_lock();
     let secret = 0x1234_5678_9ABC_DEF0u64;
     let container = secret.protect().expect("protect failed");
 
@@ -916,6 +1188,7 @@ mod secretmem_experiments {
 
     #[test]
     fn test_secretmem_vector_1_proc_self_mem_fails_eio() {
+        let _test_lock = secretmem_test_lock();
         let store =
             SecretMemKeyStore::new(&[0x11; 32], &[0x22; 32], &[0x33; 12], LockPolicy::Strict)
                 .expect("SecretMemKeyStore creation failed");
@@ -951,79 +1224,136 @@ mod secretmem_experiments {
         println!("[SECRETMEM] Vector 1 Verified: pread on /proc/self/mem fails with EIO");
     }
 
-    #[test]
-    fn test_secretmem_vector_2_cross_process_pread_fails_eio() {
-        let mut pipe_fd = [0i32; 2];
-        assert_eq!(unsafe { libc::pipe(pipe_fd.as_mut_ptr()) }, 0);
+    const CHILD_ADDR_ENV: &str = "GUARDIO4_SECRETMEM_CHILD_ADDR_FILE";
+    const CHILD_TEST_NAME: &str =
+        "secretmem_experiments::test_secretmem_vector_2_cross_process_pread_fails_eio";
+    const CORE_CHILD_ENV: &str = "GUARDIO4_SECRETMEM_CORE_CHILD";
+    const CORE_CHILD_TEST_NAME: &str =
+        "secretmem_experiments::test_secretmem_vector_5_core_dump_excluded";
 
-        let child = unsafe { libc::fork() };
-        assert!(child >= 0);
+    /// Kills and reaps the helper process even if an assertion fails.
+    struct ChildGuard(std::process::Child);
 
-        if child == 0 {
-            unsafe {
-                libc::close(pipe_fd[0]);
-                let store = SecretMemKeyStore::new(
-                    &[0xAA; 32],
-                    &[0xBB; 32],
-                    &[0xCC; 12],
-                    LockPolicy::Strict,
-                )
-                .unwrap();
-                let addr = store.payload_address();
-                let addr_str = format!("{}\n", addr);
-                let _ = libc::write(
-                    pipe_fd[1],
-                    addr_str.as_ptr() as *const libc::c_void,
-                    addr_str.len(),
-                );
-                libc::close(pipe_fd[1]);
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                libc::_exit(0);
-            }
-        }
-
-        unsafe {
-            libc::close(pipe_fd[1]);
-            let mut addr_buf = [0u8; 32];
-            let n = libc::read(pipe_fd[0], addr_buf.as_mut_ptr() as *mut libc::c_void, 32);
-            assert!(n > 0);
-            libc::close(pipe_fd[0]);
-            let addr_str = std::str::from_utf8(&addr_buf[..n as usize]).unwrap().trim();
-            let addr: usize = addr_str.parse().unwrap();
-
-            let path = format!("/proc/{}/mem\0", child);
-            let fd = libc::open(path.as_ptr() as *const i8, libc::O_RDONLY);
-            // Under yama <= 1, parent can open child's mem, BUT pread on memfd_secret mapping fails with EIO!
-            if fd >= 0 {
-                let mut buf = [0u8; 76];
-                let nread = libc::pread(
-                    fd,
-                    buf.as_mut_ptr() as *mut libc::c_void,
-                    76,
-                    addr as libc::off_t,
-                );
-                let err = std::io::Error::last_os_error();
-                libc::close(fd);
-                assert!(
-                    nread < 0,
-                    "Expected pread on child memfd_secret mapping to fail"
-                );
-                assert_eq!(
-                    err.raw_os_error(),
-                    Some(libc::EIO),
-                    "Expected EIO (5) reading child memfd_secret, got {:?}",
-                    err
-                );
-                println!("[SECRETMEM] Vector 2 Verified: cross-process pread fails with EIO");
-            }
-
-            let mut st = 0;
-            libc::waitpid(child, &mut st, 0);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
     }
 
     #[test]
+    fn test_secretmem_vector_2_cross_process_pread_fails_eio() {
+        let _test_lock = secretmem_test_lock();
+        use std::ffi::CString;
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        // Child mode: re-executing this exact test in a fresh process keeps the
+        // secretmem mapping alive in a different address space from the reader.
+        if let Ok(addr_file) = std::env::var(CHILD_ADDR_ENV) {
+            let store =
+                SecretMemKeyStore::new(&[0xAA; 32], &[0xBB; 32], &[0xCC; 12], LockPolicy::Strict)
+                    .unwrap();
+            let mut file = std::fs::File::create(&addr_file).unwrap();
+            writeln!(file, "{}", store.payload_address()).unwrap();
+            file.sync_all().unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+
+        let yama = get_yama_ptrace_scope().unwrap_or(0);
+        if yama >= 2 {
+            println!(
+                "[SECRETMEM] Vector 2 skipped: kernel.yama.ptrace_scope={} blocks /proc/<pid>/mem",
+                yama
+            );
+            return;
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let addr_file = std::env::temp_dir().join(format!(
+            "guardio4-secretmem-addr-{}-{}.txt",
+            std::process::id(),
+            nonce
+        ));
+        let _ = std::fs::remove_file(&addr_file);
+
+        let exe = std::env::current_exe().expect("current test executable");
+        let child = ChildGuard(
+            Command::new(exe)
+                .arg("--exact")
+                .arg(CHILD_TEST_NAME)
+                .env(CHILD_ADDR_ENV, &addr_file)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("failed to spawn secretmem child process"),
+        );
+        let child_pid = child.0.id() as i32;
+        assert_ne!(
+            child_pid,
+            std::process::id() as i32,
+            "helper must be a distinct cross-process reader target"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let addr = loop {
+            if let Ok(text) = std::fs::read_to_string(&addr_file) {
+                if let Ok(addr) = text.trim().parse::<usize>() {
+                    break addr;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for child to publish its secretmem payload address"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+
+        let path = CString::new(format!("/proc/{}/mem", child_pid)).unwrap();
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY) };
+        assert!(
+            fd >= 0,
+            "expected to open child /proc/<pid>/mem under yama={}, errno={}",
+            yama,
+            std::io::Error::last_os_error()
+        );
+
+        let mut buf = [0u8; 76];
+        let nread = unsafe {
+            libc::pread(
+                fd,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                buf.len(),
+                addr as libc::off_t,
+            )
+        };
+        let err = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+
+        assert!(
+            nread < 0,
+            "Expected pread on child memfd_secret mapping to fail"
+        );
+        assert_eq!(
+            err.raw_os_error(),
+            Some(libc::EIO),
+            "Expected EIO (5) reading child memfd_secret, got {:?}",
+            err
+        );
+        println!(
+            "[SECRETMEM] Vector 2 Verified: cross-process pread from pid {} fails with EIO",
+            child_pid
+        );
+    }
+
+    #[test]
     fn test_secretmem_vector_3_process_vm_readv_fails() {
+        let _test_lock = secretmem_test_lock();
         let store =
             SecretMemKeyStore::new(&[0x11; 32], &[0x22; 32], &[0x33; 12], LockPolicy::Strict)
                 .expect("SecretMemKeyStore creation failed");
@@ -1041,19 +1371,23 @@ mod secretmem_experiments {
         );
     }
 
+    struct CoreDumpPath(std::path::PathBuf);
+
+    impl Drop for CoreDumpPath {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     #[test]
     fn test_secretmem_vector_5_core_dump_excluded() {
-        let has_coredumpctl = std::path::Path::new("/usr/bin/coredumpctl").exists();
-        if !has_coredumpctl {
-            println!("[SECRETMEM] coredumpctl not available, skipping core dump test");
-            return;
-        }
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
 
-        let mut canary = generate_runtime_secret(77);
-
-        let child = unsafe { libc::fork() };
-        assert!(child >= 0);
-        if child == 0 {
+        // Child mode: re-exec this exact test in a fresh process, then abort
+        // with the canary only in the memfd_secret mapping.
+        if std::env::var_os(CORE_CHILD_ENV).is_some() {
+            let mut canary = generate_runtime_secret(77);
             let rlim = libc::rlimit {
                 rlim_cur: libc::RLIM_INFINITY,
                 rlim_max: libc::RLIM_INFINITY,
@@ -1069,22 +1403,44 @@ mod secretmem_experiments {
             }
         }
 
-        let mut st = 0;
-        unsafe { libc::waitpid(child, &mut st, 0) };
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let has_coredumpctl = std::path::Path::new("/usr/bin/coredumpctl").exists();
+        if !has_coredumpctl {
+            println!("[SECRETMEM] coredumpctl not available, skipping core dump test");
+            return;
+        }
 
-        let dump_out = format!("/tmp/core_secretmem_{}.dump", child);
-        let res = std::process::Command::new("coredumpctl")
-            .args(["dump", &child.to_string(), "--output", &dump_out])
+        let exe = std::env::current_exe().expect("current test executable");
+        let mut child = Command::new(exe)
+            .arg("--exact")
+            .arg(CORE_CHILD_TEST_NAME)
+            .env(CORE_CHILD_ENV, "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("failed to spawn core-dump child process");
+        let child_pid = child.id();
+        let status = child.wait().expect("failed to wait for core-dump child");
+        assert!(
+            !status.success(),
+            "aborting child unexpectedly exited successfully"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+
+        let dump_path =
+            CoreDumpPath(std::env::temp_dir().join(format!("core_secretmem_{}.dump", child_pid)));
+        let res = Command::new("coredumpctl")
+            .arg("dump")
+            .arg(child_pid.to_string())
+            .arg("--output")
+            .arg(&dump_path.0)
             .output();
 
         if let Ok(out) = res
             && out.status.success()
-            && std::path::Path::new(&dump_out).exists()
+            && dump_path.0.exists()
         {
-            let core_bytes = std::fs::read(&dump_out).unwrap();
-            let _ = std::fs::remove_file(&dump_out);
-
+            let core_bytes = std::fs::read(&dump_path.0).unwrap();
+            let canary = generate_runtime_secret(77);
             let canary_in_core = core_bytes.windows(32).any(|w| w == canary);
             assert!(
                 !canary_in_core,
@@ -1098,6 +1454,7 @@ mod secretmem_experiments {
 
     #[test]
     fn test_secretmem_vector_4_and_6_in_flight_and_scan_at_rest() {
+        let _test_lock = secretmem_test_lock();
         let canary = generate_runtime_secret(88);
         let store = SecretMemKeyStore::new(&canary, &[0; 32], &[0; 12], LockPolicy::Strict)
             .expect("SecretMemKeyStore creation failed");
@@ -1130,6 +1487,44 @@ mod secretmem_experiments {
         println!(
             "[SECRETMEM] Vector 4 Verified: memfd_secret mapping permanently returns EIO to kernel readers"
         );
+    }
+
+    /// Regression test for the pre-fault SIGBUS handler: many threads must be
+    /// able to construct secretmem keystores simultaneously without a jump
+    /// into another thread's stack or a deadlock on the handler lock.
+    #[test]
+    fn test_secretmem_concurrent_keystore_construction() {
+        let _test_lock = secretmem_test_lock();
+        const THREADS: usize = 8;
+        const STORES_PER_THREAD: usize = 25;
+
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let mut handles = Vec::with_capacity(THREADS);
+
+        for thread_id in 0..THREADS {
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                let mut stores = Vec::with_capacity(STORES_PER_THREAD);
+                for i in 0..STORES_PER_THREAD {
+                    let share_a = [thread_id as u8; 32];
+                    let share_b = [i as u8; 32];
+                    let nonce = [(thread_id + i) as u8; 12];
+                    let store =
+                        SecretMemKeyStore::new(&share_a, &share_b, &nonce, LockPolicy::Strict)
+                            .expect("concurrent secretmem keystore construction failed");
+                    assert_ne!(store.payload_address(), 0);
+                    let (reconstructed, read_nonce) = store.reconstruct_key();
+                    assert_eq!(reconstructed.as_bytes(), &[thread_id as u8 ^ i as u8; 32]);
+                    assert_eq!(read_nonce, nonce);
+                    stores.push(store);
+                }
+                stores.len()
+            }));
+        }
+
+        let total: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        assert_eq!(total, THREADS * STORES_PER_THREAD);
     }
 }
 
@@ -1360,6 +1755,7 @@ fn run_in_flight_sampler(
 #[cfg(feature = "test-hooks")]
 #[test]
 fn test_adversarial_in_flight_window_sampler_control_test() {
+    let _test_lock = secretmem_test_lock();
     // PHASE 1 CONTROL TEST: When the closure intentionally sleeps for 10ms,
     // the sampler hit rate must approach 100%!
     // This rigorously proves that address targeting and /proc/pid/mem sampling logic works 100%.
@@ -1382,6 +1778,7 @@ fn test_adversarial_in_flight_window_sampler_control_test() {
 #[cfg(feature = "test-hooks")]
 #[test]
 fn test_adversarial_in_flight_window_sampler() {
+    let _test_lock = secretmem_test_lock();
     println!(
         "\n================================================================================================================="
     );
@@ -1459,6 +1856,7 @@ fn test_adversarial_in_flight_window_sampler() {
 
 #[test]
 fn test_task10b_backend_selection_and_fallback_and_require_policy() {
+    let _test_lock = secretmem_test_lock();
     let secret = 0x1122_3344_5566_7788u64;
 
     // 1. Default creation

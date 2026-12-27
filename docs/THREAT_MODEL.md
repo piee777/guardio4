@@ -28,6 +28,10 @@ guardio4 provides **OS-enforced runtime memory protection** via standard operati
 | **Static Memory Dump Scrapers** | Malware scanning RAM for known patterns (private key headers, credit card regexes, cleartext tokens via `strings`). | Secrets in RAM reside as high-entropy ChaCha20-Poly1305 ciphertext with randomized nonces. Static signature scans find only cryptographic noise. |
 | **Accidental OS Crash & Core Dumps** | Automated kernel crash handlers (`gcore`, `coredumpctl`, `/proc/kcore`) dumping process memory to persistent storage. | guardio4 invokes `libc::madvise(..., MADV_DONTDUMP)` on Linux for both ciphertext and shielded key pages, excluding them from core dumps. |
 | **OS Virtual Memory Swap Persistence** | OS swapping memory pages to unencrypted swap partitions (`/dev/swap`, `pagefile.sys`). | Backing pages are locked into physical RAM via `libc::mlock` / `VirtualLock`, preventing swapfile persistence. |
+
+**Test-harness `fork()` risk (not a library guarantee).** The adversarial suite still contains `libc::fork()` uses in a multithreaded harness. The highest-risk sites are `tests/adversarial_break_tests.rs:1497` (`run_in_flight_sampler`, which allocates and locks in the child) and `:314` (`ShieldedKeyStore::new` and `format!` in the child). This is a test-harness hazard, not part of the library API. Replacement with the re-exec pattern and the full line inventory are tracked in <https://github.com/piee777/guardio4/issues/2>.
+
+**Core-dump exclusion is backend-specific.** On the default `mmap` backend, `platform::exclude_from_core_dump` calls `madvise(MADV_DONTDUMP)` on the page-aligned payload range, which sets `VM_DONTDUMP` on that VMA. On the `memfd_secret` backend the library does not call `madvise` for the keystore page: the kernel applies `VM_DONTDUMP` to the secretmem VMA itself when the mapping is created, so the page is excluded independently of any userspace syscall. The default-backend guarantee is exercised end-to-end by `tests/adversarial_break_tests.rs::test_adversarial_library_dontdump_real_core_dump_behavior`, which creates a real `ShieldedKeyStore` and asserts that its 76 B payload is absent from a core produced by `coredumpctl`, with a normal anonymous page as a positive control. `prctl(PR_SET_DUMPABLE, 0)` remains the stronger process-wide control and suppresses core generation entirely when `harden_process()` is called.
 | **Differential Memory Search Scanners** | Interactive cheat tools (e.g. Cheat Engine, GameGuardian) performing "Unchanged Value" differential diffs across snapshots. | Calling `.rotate()` derives fresh random split keys and nonces, re-encrypting the ciphertext in-place. All bytes mutate, blinding differential scans. |
 | **Accidental Heap / Buffer Overflow** | Buffer underflow or overflow from adjacent unmanaged allocations reading sensitive key pages. | `ShieldedKeyStore` places permanent `PROT_NONE` Lower and Upper Guard Pages immediately adjacent to the payload page, causing immediate OS `SIGSEGV` via page tables on sequential overflow. |
 | **Ciphertext Tampering / Bit-Flipping** | In-memory modification of ciphertext by unprivileged threads or external corruption. | ChaCha20-Poly1305 AEAD authenticates ciphertext and associated data (bound to container registration ID) with a 128-bit Poly1305 tag. Any modification returns `SecurityError::AuthenticationFailure`. |
@@ -115,6 +119,10 @@ guardio4 enforces the following invariants:
 ### 4.2 Zero-Padding Guarantee
 Structs processed via `#[protected]` are subjected to compile-time static assertions ensuring `size_of::<Struct>() == sum of field sizes`. Any struct with inter-field or trailing uninitialized padding bytes is rejected during compilation. This prevents reading uninitialized memory into initialized slices and stops sensitive stack residue from leaking into encrypted ciphertexts.
 
+### 4.3 Secretmem Pre-Fault Signal Handling (2026-12-02)
+
+The original `memfd_secret` pre-fault used direct Rust FFI to `__sigsetjmp` (an **OPEN returns-twice UB** issue when called directly from Rust). This has been remediated by delegating `sigsetjmp`/`siglongjmp` and the touch loop to a C shim (`src/prefault.c`) compiled with native C compiler returns-twice semantics. `sigjmp_buf` is about 200 bytes on glibc and musl (with 256 bytes or platform header size serving as a conservative allocation). Musl compatibility is **UNVERIFIED** (as the musl target is not installed), and all guarantees apply strictly to tested glibc/x86_64 hosts. The prefault design is **not** formally proven or unconditionally sound; it works in practice on tested glibc/x86_64 hosts with the caveats detailed in `docs/SIGNAL_HANDLER_AUDIT.md`. Signal-free alternatives were measured and found unusable (`mlock` returns `ENOMEM`/`EPERM`, direct touch raises `SIGBUS`, etc.). Miri verifies only pure-Rust representation subsets and does not validate `mmap`, `memfd_secret`, or signal handlers.
+
 ---
 
 ## 5. Concurrency & Emergency Purge Synchronization Model
@@ -146,7 +154,7 @@ The dereference operation duplicates the plaintext out of the protected memory c
 No userspace Rust library can prevent a caller from copying data from an immutable reference `&T` if `T` is copiable, or from copying individual primitive fields (`let token = val.auth_token;`).
 
 **Defense-in-Depth Guidance**:
-- guardio4 guarantees protection for data **at rest in RAM** and **during encrypted lifecycle transitions**.
+- guardio4 is designed to protect data **at rest in RAM** and **during encrypted lifecycle transitions**; it does not make those protections unconditional against a privileged or in-process attacker.
 - Plaintext exposure is strictly bounded to the lexical scope of `.with_read()` or `.with_write()`.
 - Developers must not copy or export secret payloads out of closures into unmanaged variables.
-- Scoped guard stack buffers are guaranteed to be zeroized via `secure_zero()` upon guard drop.
+- Scoped guard stack buffers are zeroized via `secure_zero()` on a best-effort basis when the guard drops; the compiler may retain copies outside the library's control.

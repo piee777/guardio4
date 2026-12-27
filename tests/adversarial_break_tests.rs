@@ -745,6 +745,7 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
     }
 
     #[inline(never)]
+    #[allow(clippy::needless_range_loop)]
     fn trigger_coredump_child(normal_canary: [u8; 32], write_fd: i32) -> ! {
         std::hint::black_box(&normal_canary);
         let rlim = libc::rlimit {
@@ -815,7 +816,11 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
 
             let byte = if has_dd { 1u8 } else { 0u8 };
             libc::write(write_fd, &byte as *const u8 as *const libc::c_void, 1);
-            libc::write(write_fd, dontdump_canary.as_ptr() as *const libc::c_void, 32);
+            libc::write(
+                write_fd,
+                dontdump_canary.as_ptr() as *const libc::c_void,
+                32,
+            );
             libc::close(write_fd);
 
             // Zero local dontdump_canary
@@ -829,22 +834,41 @@ fn test_adversarial_madv_dontdump_real_core_dump_behavior() {
     // Subtest B: Without PR_SET_DUMPABLE = 0 (Default dumpable with MADV_DONTDUMP)
     {
         let mut pipe_fds = [-1; 2];
-        unsafe { libc::pipe(pipe_fds.as_mut_ptr()); }
+        unsafe {
+            libc::pipe(pipe_fds.as_mut_ptr());
+        }
 
         let child_b = unsafe { libc::fork() };
         assert!(child_b >= 0);
         if child_b == 0 {
-            unsafe { libc::close(pipe_fds[0]); }
+            unsafe {
+                libc::close(pipe_fds[0]);
+            }
             trigger_coredump_child(normal_canary, pipe_fds[1]);
         }
-        unsafe { libc::close(pipe_fds[1]); }
+        unsafe {
+            libc::close(pipe_fds[1]);
+        }
         let mut val = 0u8;
-        unsafe { libc::read(pipe_fds[0], &mut val as *mut u8 as *mut libc::c_void, 1); }
+        unsafe {
+            libc::read(pipe_fds[0], &mut val as *mut u8 as *mut libc::c_void, 1);
+        }
         let mut dontdump_canary = [0u8; 32];
-        unsafe { libc::read(pipe_fds[0], dontdump_canary.as_mut_ptr() as *mut libc::c_void, 32); }
-        unsafe { libc::close(pipe_fds[0]); }
+        unsafe {
+            libc::read(
+                pipe_fds[0],
+                dontdump_canary.as_mut_ptr() as *mut libc::c_void,
+                32,
+            );
+        }
+        unsafe {
+            libc::close(pipe_fds[0]);
+        }
 
-        assert_eq!(val, 1, "Deterministic check failed: MADV_DONTDUMP page lacks 'dd' flag in VmFlags");
+        assert_eq!(
+            val, 1,
+            "Deterministic check failed: MADV_DONTDUMP page lacks 'dd' flag in VmFlags"
+        );
         println!("[TEST-COREDUMP] Part B: Deterministic smaps check confirmed 'dd' flag present");
 
         let mut status = 0;

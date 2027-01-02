@@ -2,7 +2,7 @@ use super::PlatformMemoryBackend;
 use crate::error::SecurityError;
 
 /// macOS (Darwin) platform memory backend utilizing POSIX `mmap`, `munmap`, `mprotect`,
-/// `mlock`, Apple `madvise(MADV_NOCORE)`, and `sysctl(KERN_PROC_PID)` anti-debugging.
+/// `mlock`, and `sysctl(KERN_PROC_PID)` anti-debugging.
 pub struct MacOsPlatform;
 
 impl PlatformMemoryBackend for MacOsPlatform {

@@ -16,7 +16,7 @@ env:
 
 jobs:
   check-and-lint:
-    name: Compiler Check & Clippy Linter
+    name: Compiler Check & Clippy Linter (Ubuntu)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +42,7 @@ jobs:
           cargo clippy --all-targets --features test-hooks -- -D warnings
 
   test-suite:
-    name: Cross-Platform Test Suite (${{ matrix.os }})
+    name: Cross-Platform Test Suite & Clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -53,6 +53,11 @@ jobs:
 
       - name: Install Rust Stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run Platform Clippy (-D warnings)
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Run Unit & Integration Tests (Default)
         run: cargo test --release --all-targets

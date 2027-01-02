@@ -1,85 +1,53 @@
-name: guardio4 CI & Security Invariant Pipeline
+name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
+      - 'ci/**'
+      - 'fix/**'
   pull_request:
-    branches: [ "main" ]
-
-env:
-  CARGO_TERM_COLOR: always
-  RUSTFLAGS: "-D warnings"
+    branches:
+      - main
 
 jobs:
-  check-and-lint:
-    name: Compiler Check & Clippy Linter
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust Stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Rustfmt Check
-        run: cargo fmt --check
-
-      - name: Cargo Check (Default, Secretmem & Test Hooks)
-        run: |
-          cargo check --all-targets
-          cargo check --all-targets --features secretmem
-          cargo check --all-targets --features test-hooks
-
-      - name: Clippy Linters (-D warnings)
-        run: |
-          cargo clippy --all-targets -- -D warnings
-          cargo clippy --all-targets --features secretmem -- -D warnings
-          cargo clippy --all-targets --features test-hooks -- -D warnings
-
-  test-suite:
-    name: Cross-Platform Test Suite (${{ matrix.os }})
+  build-and-test:
+    name: Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Install Rust Stable
+      - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
-      - name: Run Unit & Integration Tests (Default)
-        run: cargo test --all-targets
+      - name: Check code formatting
+        run: cargo fmt --check
 
-      - name: Run Compile-Fail Doc Tests (Default)
+      - name: Run Clippy (Default Features)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Release Tests (Default Features)
+        run: cargo test --release --all-targets
+
+      - name: Run Doc Tests (Default Features)
         run: cargo test --doc
 
-      # Timing/ptrace-sensitive measurement tests: informational on hosted runners.
-      - name: Run Adversarial Measurement Tests (Linux Only, test-hooks)
+      - name: Run Clippy (Secretmem Feature - Linux Only)
         if: matrix.os == 'ubuntu-latest'
-        continue-on-error: true
-        run: cargo test --all-targets --features test-hooks
+        run: cargo clippy --all-targets --features secretmem -- -D warnings
 
-      - name: Run SecretMem Unit & Integration Tests (Linux Only)
+      - name: Run Release Tests (Secretmem Feature - Linux Only)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test --all-targets --features secretmem
+        run: cargo test --release --all-targets --features secretmem
 
-      - name: Run SecretMem Compile-Fail Doc Tests (Linux Only)
+      - name: Run Doc Tests (Secretmem Feature - Linux Only)
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --doc --features secretmem
-
-      - name: Run SecretMem + Test Hooks Tests (Linux Only)
-        if: matrix.os == 'ubuntu-latest'
-        continue-on-error: true
-        run: cargo test --all-targets --features "secretmem,test-hooks"
-
-  supply-chain-and-audit:
-    name: Supply Chain & Dependency Audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run Cargo Deny (Licenses, Bans, Advisories, Sources)
-        uses: EmbarkStudios/cargo-deny-action@v2

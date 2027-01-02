@@ -25,7 +25,7 @@ Before considering guardio4, understand what userspace runtime memory protection
 7. **OS-Specific Platform Bypasses & Limitations (Windows & Apple macOS)**:
    - **Windows Crash/MiniDump Exclusion**: Windows lacks a direct per-page memory masking syscall analogous to Linux `MADV_DONTDUMP`. While `VirtualLock` pins pages in the working set, unhandled crash dumps (`MiniDumpWriteDump` without custom exclusion filter callbacks) can capture keystore pages.
    - **Windows Process Introspection**: Callers holding `PROCESS_VM_READ` or `SeDebugPrivilege` can read memory via `ReadProcessMemory`, bypassing userspace page protections.
-   - **macOS `MADV_NOCORE` Support**: macOS does not support Linux `MADV_DONTDUMP`. guardio4 requests `madvise(..., MADV_NOCORE)` on Apple Darwin; however, full-system core dumps or diagnostic reports under disabled SIP can still capture userspace RAM.
+   - **macOS Core Dump Exclusion Limitation**: macOS does not support Linux `MADV_DONTDUMP` or any per-VMA core dump exclusion flag. Unhandled crash dumps or diagnostic reports can capture userspace memory pages.
    - **`memfd_secret` Exclusivity**: Kernel direct-map removal (`memfd_secret`) is Linux-exclusive (Linux kernel >= 5.14). On Windows and macOS, guardio4 operates strictly on the hardware MMU `VirtualProtect`/`mprotect` guarded architecture; setting `LockPolicy::RequireSecretMem` on Windows or macOS strictly returns `Err(SecurityError::UnsupportedPlatform("memfd_secret is only available on Linux"))`.
 
 ---
@@ -77,7 +77,7 @@ guardio4 enforces its memory protection invariants across platforms through the 
 | **Transient Read/Write Lift** | `libc::mprotect(..., PROT_READ \| PROT_WRITE)` | `libc::mprotect(..., PROT_READ \| PROT_WRITE)` | `VirtualProtect(..., PAGE_READWRITE)` |
 | **Physical RAM Pinning** | `libc::mlock` (fails on `RLIMIT_MEMLOCK`) | `libc::mlock` | `VirtualLock` (fails on `ERROR_WORKING_SET_QUOTA`) |
 | **RAM Unpinning** | `libc::munlock` | `libc::munlock` | `VirtualUnlock` |
-| **Core Dump Exclusion** | `libc::madvise(..., MADV_DONTDUMP)` | `libc::madvise(..., MADV_NOCORE)` | Best-effort / handled via process MiniDump callbacks |
+| **Core Dump Exclusion** | `libc::madvise(..., MADV_DONTDUMP)` | Unsupported (No-op) | Best-effort / handled via process MiniDump callbacks |
 | **Anti-Debugging Detection** | `/proc/self/status` (`TracerPid`) | `sysctl([CTL_KERN, KERN_PROC, KERN_PROC_PID])` (`P_TRACED`) | `IsDebuggerPresent()` & `CheckRemoteDebuggerPresent()` |
 | **Process Hardening** | `prctl(PR_SET_DUMPABLE, 0)` | `ptrace(PT_DENY_ATTACH, 0, 0, 0)` | Best-effort / No-op |
 | **`memfd_secret` Support** | Full support (`SYS_MEMFD_SECRET` = 447) | Unsupported (`Err(UnsupportedPlatform)`) | Unsupported (`Err(UnsupportedPlatform)`) |

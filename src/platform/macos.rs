@@ -129,18 +129,12 @@ impl PlatformMemoryBackend for MacOsPlatform {
         }
     }
 
-    fn exclude_from_core_dump(ptr: *mut u8, size: usize) -> Result<(), SecurityError> {
-        // macOS does not support Linux MADV_DONTDUMP.
-        // On BSD/Darwin systems, MADV_NOCORE (value 8) requests core dump exclusion.
-        const MADV_NOCORE: libc::c_int = 8;
-        unsafe {
-            let res = libc::madvise(ptr as *mut libc::c_void, size, MADV_NOCORE);
-            if res != 0 {
-                let err = std::io::Error::last_os_error();
-                eprintln!("[!] Warning: macOS madvise(MADV_NOCORE) returned: {err}");
-            }
-            Ok(())
-        }
+    fn exclude_from_core_dump(_ptr: *mut u8, _size: usize) -> Result<(), SecurityError> {
+        // macOS does not provide per-VMA core dump exclusion flags analogous to Linux MADV_DONTDUMP.
+        // (Note: constant 8 in FreeBSD is MADV_NOCORE, but on Darwin 8 is MADV_FREE_REUSE,
+        // so calling madvise with 8 on macOS passes an incorrect kernel hint and does not exclude dumps).
+        // Safely return Ok(()); callers must be aware of this platform limitation.
+        Ok(())
     }
 
     fn is_debugger_attached() -> bool {
